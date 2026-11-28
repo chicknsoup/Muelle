@@ -74,6 +74,8 @@
   "menuBarSystemMonitorHint": "CPU, memory and network speed. Click to open Task Manager.",
   "menuBarNotifications": "Notifications button",
   "menuBarNotificationsHint": "Opens the Windows notification center.",
+  "menuBarClockSeconds": "Show seconds in clock",
+  "menuBarClockSecondsHint": "Include seconds in the menu bar clock.",
   "clockTarget": "Clock opens",
   "clockTargetDefault": "Notifications and calendar.",
   "clockTargetChoose": "Choose…",

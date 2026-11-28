@@ -74,6 +74,8 @@
   "menuBarSystemMonitorHint": "CPU, memória e velocidade de rede. Clique para abrir o Gerenciador de Tarefas.",
   "menuBarNotifications": "Botão de notificações",
   "menuBarNotificationsHint": "Abre a central de notificações do Windows.",
+  "menuBarClockSeconds": "Mostrar segundos no relógio",
+  "menuBarClockSecondsHint": "Inclui os segundos no relógio da barra de menus.",
   "clockTarget": "O relógio abre",
   "clockTargetDefault": "Notificações e calendário.",
   "clockTargetChoose": "Escolher…",

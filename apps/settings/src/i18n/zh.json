@@ -74,6 +74,8 @@
   "menuBarSystemMonitorHint": "CPU、内存和网速。点击打开任务管理器。",
   "menuBarNotifications": "通知按钮",
   "menuBarNotificationsHint": "打开 Windows 通知中心。",
+  "menuBarClockSeconds": "时钟显示秒数",
+  "menuBarClockSecondsHint": "在菜单栏时钟中显示秒。",
   "clockTarget": "点击时钟打开",
   "clockTargetDefault": "通知和日历。",
   "clockTargetChoose": "选择…",

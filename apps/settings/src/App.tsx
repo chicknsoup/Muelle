@@ -761,6 +761,13 @@ export function App() {
                     onChange={(menuBarNotifications) => update({ menuBarNotifications })}
                   />
                 </SubRow>
+                <SubRow label={t.menuBarClockSeconds} hint={t.menuBarClockSecondsHint} open={config.menuBar}>
+                  <Toggle
+                    label={t.menuBarClockSeconds}
+                    checked={config.menuBarClockSeconds ?? false}
+                    onChange={(menuBarClockSeconds) => update({ menuBarClockSeconds })}
+                  />
+                </SubRow>
                 <SubRow label={t.clockTarget} hint={config.menuBarClockTarget ?? ((config.calendar ?? true) ? t.clockTargetCalendar : t.clockTargetDefault)} open={config.menuBar}>
                   <div className="push-group">
                     {config.menuBarClockTarget ? (

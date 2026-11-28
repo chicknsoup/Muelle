@@ -344,12 +344,20 @@ pub fn battery() -> Option<Battery> {
         })
 }
 
-/// Current date and time in the regional format of the user, e.g. "vie 13 nov  19:42".
+/// Current date and time in the regional format of the user, e.g. "vie 13 nov  19:42"
+/// (or with seconds when `show_seconds` is true).
 #[must_use]
-pub fn clock_text() -> String {
-    use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS};
+pub fn clock_text(show_seconds: bool) -> String {
+    use windows::Win32::Globalization::{
+        GetDateFormatEx, GetTimeFormatEx, TIME_FORMAT_FLAGS, TIME_NOSECONDS,
+    };
     let mut date = [0u16; 64];
     let mut time = [0u16; 32];
+    let time_flags = if show_seconds {
+        TIME_FORMAT_FLAGS::default()
+    } else {
+        TIME_NOSECONDS
+    };
     // SAFETY: The buffers live for the calls, which return the length written
     // including the terminator (0 on failure).
     let (date_len, time_len) = unsafe {
@@ -362,7 +370,7 @@ pub fn clock_text() -> String {
                 Some(&mut date),
                 None,
             ),
-            GetTimeFormatEx(None, TIME_NOSECONDS, None, None, Some(&mut time)),
+            GetTimeFormatEx(None, time_flags, None, None, Some(&mut time)),
         )
     };
     let text =

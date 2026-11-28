@@ -117,6 +117,9 @@ pub struct Config {
     /// (e.g. the Clock app or a calendar). `None` keeps the notification
     /// center and calendar, as on the Windows taskbar.
     pub menu_bar_clock_target: Option<String>,
+    /// Show seconds in the menu bar clock. Off by default to keep idle wake-ups
+    /// at once per minute.
+    pub menu_bar_clock_seconds: bool,
     /// CPU, memory and network speed in the menu bar (issue #64). Off by
     /// default: off, nothing is sampled; on, every 2 s only while the bar
     /// is on screen.
@@ -586,6 +589,7 @@ impl Default for Config {
             tray_menu: true,
             calendar: true,
             calendar_week_start: WeekStart::Auto,
+            menu_bar_clock_seconds: false,
             accessory_battery: false,
             weather: false,
             weather_location: None,
@@ -1495,5 +1499,19 @@ mod tests {
         fs::write(&path, r#"{"version":1,"pinned":["a"],"auto_hide":true}"#).ok();
         let loaded = load(&path).ok().flatten();
         assert_eq!(loaded.map(|config| config.auto_hide), Some(true));
+    }
+
+    #[test]
+    fn menu_bar_clock_seconds_defaults_to_false_and_round_trips()
+    -> Result<(), serde_json::Error> {
+        let missing: Config = serde_json::from_str(r#"{}"#)?;
+        assert!(!missing.menu_bar_clock_seconds);
+
+        let custom: Config = serde_json::from_str(r#"{"menuBarClockSeconds":true}"#)?;
+        assert!(custom.menu_bar_clock_seconds);
+        let value = serde_json::to_value(&custom)?;
+        assert_eq!(value["menuBarClockSeconds"], true);
+        assert_eq!(serde_json::from_value::<Config>(value)?, custom);
+        Ok(())
     }
 }

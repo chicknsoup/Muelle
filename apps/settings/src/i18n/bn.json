@@ -74,6 +74,8 @@
   "menuBarSystemMonitorHint": "CPU, মেমরি ও নেটওয়ার্কের গতি। ক্লিকে টাস্ক ম্যানেজার খোলে।",
   "menuBarNotifications": "বিজ্ঞপ্তি বোতাম",
   "menuBarNotificationsHint": "Windows বিজ্ঞপ্তি কেন্দ্র খোলে।",
+  "menuBarClockSeconds": "ঘড়িতে সেকেন্ড দেখান",
+  "menuBarClockSecondsHint": "মেনু বারের ঘড়িতে সেকেন্ড অন্তর্ভুক্ত করুন।",
   "clockTarget": "ঘড়িতে ক্লিক করলে খোলে",
   "clockTargetDefault": "বিজ্ঞপ্তি ও ক্যালেন্ডার।",
   "clockTargetChoose": "বেছে নিন…",

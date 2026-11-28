@@ -330,6 +330,7 @@ impl App {
             icon: self.config.menu_bar_icon,
             icon_animation: self.config.menu_bar_icon_animation,
             dynamic_arrow: self.config.menu_bar_dynamic_arrow,
+            clock_seconds: self.config.menu_bar_clock_seconds,
         };
         if !self.config.menu_bar {
             self.drop_control_center();

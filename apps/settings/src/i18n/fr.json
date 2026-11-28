@@ -74,6 +74,8 @@
   "menuBarSystemMonitorHint": "Processeur, mémoire et débit réseau. Un clic ouvre le Gestionnaire des tâches.",
   "menuBarNotifications": "Bouton de notifications",
   "menuBarNotificationsHint": "Ouvre le centre de notifications Windows.",
+  "menuBarClockSeconds": "Afficher les secondes",
+  "menuBarClockSecondsHint": "Inclure les secondes dans l’horloge de la barre des menus.",
   "clockTarget": "L’horloge ouvre",
   "clockTargetDefault": "Notifications et calendrier.",
   "clockTargetChoose": "Choisir…",

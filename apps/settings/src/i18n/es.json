@@ -74,6 +74,8 @@
   "menuBarSystemMonitorHint": "CPU, memoria y red. Clic para abrir el Administrador de tareas.",
   "menuBarNotifications": "Botón de notificaciones",
   "menuBarNotificationsHint": "Abre el centro de notificaciones de Windows.",
+  "menuBarClockSeconds": "Mostrar segundos en el reloj",
+  "menuBarClockSecondsHint": "Incluye los segundos en el reloj de la barra superior.",
   "clockTarget": "El reloj abre",
   "clockTargetDefault": "Notificaciones y calendario.",
   "clockTargetChoose": "Elegir…",

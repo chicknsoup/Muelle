@@ -306,6 +306,8 @@ pub struct MenuBarWidgets {
     pub icon_animation: bool,
     /// The tray arrow follows its menu (`Config::menu_bar_dynamic_arrow`).
     pub dynamic_arrow: bool,
+    /// Show seconds in the clock (`Config::menu_bar_clock_seconds`).
+    pub clock_seconds: bool,
 }
 
 impl Default for MenuBarWidgets {
@@ -319,6 +321,7 @@ impl Default for MenuBarWidgets {
             icon: MenuBarIcon::Ring,
             icon_animation: true,
             dynamic_arrow: true,
+            clock_seconds: false,
         }
     }
 }
@@ -1655,7 +1658,7 @@ impl MenuBar {
             AUDIO_TICK_PENDING.store(false, Ordering::Relaxed);
             bar.update_status();
             bar.refresh(gfx)?;
-            bar.schedule_next_minute();
+            bar.schedule_next_clock_tick();
         }
         Ok(bar)
     }
@@ -2062,7 +2065,11 @@ impl MenuBar {
         if self.widgets == widgets {
             return Ok(());
         }
+        let clock_changed = self.widgets.clock_seconds != widgets.clock_seconds;
         self.widgets = widgets;
+        if clock_changed && self.mirror.is_none() {
+            self.schedule_next_clock_tick();
+        }
         self.refresh(gfx)
     }
 
@@ -2543,7 +2550,7 @@ impl MenuBar {
         if self.accessories_enabled && retry_due {
             self.restart_accessories(gfx)?;
         }
-        self.schedule_next_minute();
+        self.schedule_next_clock_tick();
         self.refresh(gfx)
     }
 
@@ -2618,19 +2625,19 @@ impl MenuBar {
         };
     }
 
-    /// One wake-up per minute, aligned to the minute, instead of polling.
-    fn schedule_next_minute(&self) {
+    /// One wake-up per minute (or per second when seconds are shown), aligned
+    /// to the clock boundary instead of polling.
+    fn schedule_next_clock_tick(&self) {
         // SAFETY: Read-only query, then a timer on our own window (setting an
         // existing timer id replaces it).
         unsafe {
             let now: SYSTEMTIME = GetLocalTime();
-            let elapsed = u32::from(now.wSecond) * 1000 + u32::from(now.wMilliseconds);
-            SetTimer(
-                Some(self.hwnd),
-                CLOCK_TIMER,
-                60_000 - elapsed.min(59_900) + 50,
-                None,
+            let delay = clock_tick_delay_ms(
+                now.wSecond,
+                now.wMilliseconds,
+                self.widgets.clock_seconds,
             );
+            SetTimer(Some(self.hwnd), CLOCK_TIMER, delay, None);
         }
     }
 
@@ -2963,7 +2970,7 @@ impl MenuBar {
                 && self
                     .active_display
                     .is_some_and(|display| display != monitor.screen),
-            clock: system::clock_text(),
+            clock: system::clock_text(self.widgets.clock_seconds),
             input: system::input_language(),
             battery: system::battery(),
             status: self.status,
@@ -4797,6 +4804,15 @@ impl MenuBar {
         }
         self.volume_target = None;
         Ok(true)
+    }
+}
+
+fn clock_tick_delay_ms(seconds: u16, millis: u16, show_seconds: bool) -> u32 {
+    if show_seconds {
+        1_000 - u32::from(millis).min(999) + 20
+    } else {
+        let elapsed = u32::from(seconds) * 1000 + u32::from(millis);
+        60_000 - elapsed.min(59_900) + 50
     }
 }
 
@@ -7605,5 +7621,14 @@ mod mascot_tests {
         after.providers[Provider::Claude as usize].fetched_at =
             now.checked_sub(std::time::Duration::from_secs(60));
         assert!(usage_moment(&before, &after, &active).is_none());
+    }
+
+    #[test]
+    fn clock_tick_delay_aligns_to_second_or_minute_boundary() {
+        assert_eq!(clock_tick_delay_ms(12, 250, true), 770);
+        assert_eq!(clock_tick_delay_ms(59, 999, true), 21);
+        assert_eq!(clock_tick_delay_ms(0, 0, false), 60_050);
+        assert_eq!(clock_tick_delay_ms(30, 500, false), 29_550);
+        assert_eq!(clock_tick_delay_ms(59, 999, false), 150);
     }
 }

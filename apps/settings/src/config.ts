@@ -112,6 +112,8 @@ export interface Config {
   menuBarNotifications: boolean;
   /** What the clock opens (an app, shortcut or URI); null for the notification center. */
   menuBarClockTarget: string | null;
+  /** Show seconds in the menu bar clock. */
+  menuBarClockSeconds?: boolean;
   accessoryBattery: boolean;
   weather?: boolean;
   weatherLocation?: WeatherLocation | null;
