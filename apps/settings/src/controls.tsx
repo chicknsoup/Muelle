@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 
 interface CardProps {
   /** Heading above the group, as macOS System Settings labels its groups. */
@@ -94,7 +94,19 @@ interface SliderProps {
 }
 
 export function Slider({ value, min, max, label, unit = "px", disabled, onChange }: SliderProps) {
-  const filled = ((value - min) / (max - min)) * 100;
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(String(value));
+  const filled = max > min ? ((value - min) / (max - min)) * 100 : 100;
+
+  const commit = (raw: string) => {
+    const parsed = Number.parseInt(raw.trim(), 10);
+    if (!Number.isNaN(parsed)) {
+      const clamped = Math.min(max, Math.max(min, parsed));
+      if (clamped !== value) onChange(clamped);
+    }
+    setEditing(false);
+  };
+
   return (
     <div className="slider">
       <input
@@ -108,7 +120,47 @@ export function Slider({ value, min, max, label, unit = "px", disabled, onChange
         style={{ "--filled": `${filled}%` } as React.CSSProperties}
         onChange={(event) => onChange(Number(event.target.value))}
       />
-      <output className="slider-value" aria-hidden="true">{value} {unit}</output>
+      <div className="slider-number">
+        <input
+          type="text"
+          inputMode="numeric"
+          className="slider-input"
+          aria-label={`${label} (${unit})`}
+          value={editing ? draft : String(value)}
+          disabled={disabled}
+          onFocus={(event) => {
+            setDraft(String(value));
+            setEditing(true);
+            event.currentTarget.select();
+          }}
+          onChange={(event) => {
+            const next = event.target.value;
+            setDraft(next);
+            const parsed = Number.parseInt(next.trim(), 10);
+            if (/^\d+$/.test(next.trim()) && parsed >= min && parsed <= max && parsed !== value) {
+              onChange(parsed);
+            }
+          }}
+          onBlur={() => commit(draft)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              commit(draft);
+              event.currentTarget.blur();
+            } else if (event.key === "Escape") {
+              setEditing(false);
+              event.currentTarget.blur();
+            } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+              event.preventDefault();
+              const base = Number.parseInt(draft.trim(), 10);
+              const current = Number.isNaN(base) ? value : base;
+              const next = Math.min(max, Math.max(min, current + (event.key === "ArrowUp" ? 1 : -1)));
+              setDraft(String(next));
+              if (next !== value) onChange(next);
+            }
+          }}
+        />
+        <span className="slider-unit" aria-hidden="true">{unit}</span>
+      </div>
     </div>
   );
 }

@@ -155,7 +155,7 @@ export interface Config {
   calendarWeekStart?: WeekStart;
 }
 
-export const ICON_SIZE = { min: 32, max: 96 } as const;
+export const ICON_SIZE = { min: 24, max: 96 } as const;
 export const MAX_MAGNIFIED_SIZE = 160;
 
 export const loadConfig = () => invoke<Config>("get_config");

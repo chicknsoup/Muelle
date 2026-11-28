@@ -374,7 +374,7 @@ pub enum Appearance {
     Auto,
 }
 
-pub const ICON_SIZE_RANGE: (u32, u32) = (32, 96);
+pub const ICON_SIZE_RANGE: (u32, u32) = (24, 96);
 pub const MAX_MAGNIFIED_SIZE: u32 = 160;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1380,11 +1380,33 @@ mod tests {
 
     #[test]
     fn sanitized_should_clamp_icon_size() {
-        let config = Config {
-            icon_size: 500,
-            ..Config::default()
-        };
-        assert_eq!(config.sanitized().icon_size, ICON_SIZE_RANGE.1);
+        assert_eq!(
+            Config {
+                icon_size: 500,
+                ..Config::default()
+            }
+            .sanitized()
+            .icon_size,
+            ICON_SIZE_RANGE.1
+        );
+        assert_eq!(
+            Config {
+                icon_size: 10,
+                ..Config::default()
+            }
+            .sanitized()
+            .icon_size,
+            24
+        );
+        assert_eq!(
+            Config {
+                icon_size: 40,
+                ..Config::default()
+            }
+            .sanitized()
+            .icon_size,
+            40
+        );
     }
 
     #[test]
