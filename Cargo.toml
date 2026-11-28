@@ -30,3 +30,9 @@ codegen-units = 1
 strip = true
 # Un fallo cierra el proceso sin más: el guardián devuelve la barra de tareas.
 panic = "abort"
+
+[profile.fast-release]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
