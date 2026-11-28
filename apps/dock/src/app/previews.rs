@@ -12,7 +12,14 @@ use crate::{
     scene::Theme,
 };
 
-use super::{App, HIDE_DELAY_MS, HIDE_TIMER, PREVIEW_DWELL_MS, PREVIEW_TIMER, Role, window_of};
+use super::{
+    App, HIDE_DELAY_MS, HIDE_TIMER, PREVIEW_DWELL_MS, PREVIEW_TIMER, Role,
+    input::group_is_foreground, window_of,
+};
+
+fn should_skip_preview(window_count: usize, is_foreground: bool) -> bool {
+    window_count == 1 && is_foreground
+}
 
 impl App {
     pub(super) fn preview_target(&self) -> Option<(&str, usize)> {
@@ -31,19 +38,27 @@ impl App {
         let index = self.hovered?;
         let entry = self.entries.get(index)?;
         let id = entry.id.as_deref()?;
-        let has_windows = match entry.role {
-            Role::App if entry.running => self
-                .windows
-                .iter()
-                .filter(|window| window.app_id == id)
-                .nth(0)
-                .is_some(),
-            Role::Window => {
-                window_of(id).is_some_and(|hwnd| self.windows.iter().any(|w| w.hwnd == hwnd))
+        let (first, count) = match entry.role {
+            Role::App if entry.running => {
+                let mut iter = self
+                    .windows
+                    .iter()
+                    .filter(|window| window.app_id == id)
+                    .map(|window| window.hwnd);
+                let first = iter.next()?;
+                let count = if iter.next().is_some() { 2 } else { 1 };
+                (first, count)
             }
-            _ => false,
+            Role::Window => {
+                let first =
+                    window_of(id).filter(|&hwnd| self.windows.iter().any(|w| w.hwnd == hwnd))?;
+                (first, 1)
+            }
+            _ => return None,
         };
-        has_windows.then_some((id, index))
+        let is_foreground =
+            count == 1 && group_is_foreground(&[first], muelle_shell::tracker::foreground_window());
+        (!should_skip_preview(count, is_foreground)).then_some((id, index))
     }
 
     pub(super) fn aim_preview(&mut self) {
@@ -144,7 +159,17 @@ impl App {
 #[cfg(test)]
 mod preview_order_tests {
     use super::super::PreviewOrder;
+    use super::should_skip_preview;
     use muelle_shell::tracker::TrackedWindow;
+
+    #[test]
+    fn skips_preview_only_for_single_foreground_window() {
+        assert!(should_skip_preview(1, true));
+        assert!(!should_skip_preview(1, false));
+        assert!(!should_skip_preview(2, true));
+        assert!(!should_skip_preview(2, false));
+        assert!(!should_skip_preview(0, true));
+    }
 
     fn window(hwnd: isize, app: &str, minimized: bool) -> TrackedWindow {
         TrackedWindow {
