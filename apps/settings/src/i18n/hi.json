@@ -76,6 +76,8 @@
   "menuBarNotificationsHint": "Windows सूचना केंद्र खोलता है।",
   "menuBarClockSeconds": "घड़ी में सेकंड दिखाएँ",
   "menuBarClockSecondsHint": "मेनू बार की घड़ी में सेकंड शामिल करें।",
+  "menuBarScrollVolume": "स्क्रॉल से वॉल्यूम बदलें",
+  "menuBarScrollVolumeHint": "वॉल्यूम बदलने के लिए मेनू बार पर माउस व्हील स्क्रॉल करें।",
   "clockTarget": "घड़ी पर क्लिक करने से खुलता है",
   "clockTargetDefault": "सूचनाएँ और कैलेंडर।",
   "clockTargetChoose": "चुनें…",

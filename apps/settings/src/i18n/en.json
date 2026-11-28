@@ -76,6 +76,8 @@
   "menuBarNotificationsHint": "Opens the Windows notification center.",
   "menuBarClockSeconds": "Show seconds in clock",
   "menuBarClockSecondsHint": "Include seconds in the menu bar clock.",
+  "menuBarScrollVolume": "Scroll to adjust volume",
+  "menuBarScrollVolumeHint": "Use the mouse wheel over the menu bar to change volume.",
   "clockTarget": "Clock opens",
   "clockTargetDefault": "Notifications and calendar.",
   "clockTargetChoose": "Choose…",

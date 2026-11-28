@@ -350,6 +350,7 @@ impl App {
         }
         if let Some(bar) = &mut self.menubar {
             bar.set_clock_target(self.config.menu_bar_clock_target.as_deref());
+            bar.set_scroll_volume(self.config.menu_bar_scroll_volume);
             let applied = bar
                 .set_auto_hide(self.config.menu_bar_auto_hide)
                 .and_then(|()| bar.set_smart_hide(self.config.menu_bar_smart_hide))

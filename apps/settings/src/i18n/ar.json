@@ -76,6 +76,8 @@
   "menuBarNotificationsHint": "يفتح مركز إشعارات Windows.",
   "menuBarClockSeconds": "إظهار الثواني في الساعة",
   "menuBarClockSecondsHint": "تضمين الثواني في ساعة شريط القوائم.",
+  "menuBarScrollVolume": "التمرير لضبط مستوى الصوت",
+  "menuBarScrollVolumeHint": "استخدم عجلة الفأرة فوق شريط القوائم لتغيير مستوى الصوت.",
   "clockTarget": "النقر على الساعة يفتح",
   "clockTargetDefault": "الإشعارات والتقويم.",
   "clockTargetChoose": "اختيار…",

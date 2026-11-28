@@ -76,6 +76,8 @@
   "menuBarNotificationsHint": "Abre a central de notificações do Windows.",
   "menuBarClockSeconds": "Mostrar segundos no relógio",
   "menuBarClockSecondsHint": "Inclui os segundos no relógio da barra de menus.",
+  "menuBarScrollVolume": "Volume com a roda do rato",
+  "menuBarScrollVolumeHint": "Use a roda do mouse sobre a barra de menus para ajustar o volume.",
   "clockTarget": "O relógio abre",
   "clockTargetDefault": "Notificações e calendário.",
   "clockTargetChoose": "Escolher…",

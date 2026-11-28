@@ -76,6 +76,8 @@
   "menuBarNotificationsHint": "打开 Windows 通知中心。",
   "menuBarClockSeconds": "时钟显示秒数",
   "menuBarClockSecondsHint": "在菜单栏时钟中显示秒。",
+  "menuBarScrollVolume": "滚轮调节音量",
+  "menuBarScrollVolumeHint": "在菜单栏上滚动鼠标滚轮以调整音量。",
   "clockTarget": "点击时钟打开",
   "clockTargetDefault": "通知和日历。",
   "clockTargetChoose": "选择…",

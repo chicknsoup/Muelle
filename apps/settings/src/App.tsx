@@ -761,6 +761,13 @@ export function App() {
                     onChange={(menuBarNotifications) => update({ menuBarNotifications })}
                   />
                 </SubRow>
+                <SubRow label={t.menuBarScrollVolume} hint={t.menuBarScrollVolumeHint} open={config.menuBar}>
+                  <Toggle
+                    label={t.menuBarScrollVolume}
+                    checked={config.menuBarScrollVolume ?? true}
+                    onChange={(menuBarScrollVolume) => update({ menuBarScrollVolume })}
+                  />
+                </SubRow>
                 <SubRow label={t.menuBarClockSeconds} hint={t.menuBarClockSecondsHint} open={config.menuBar}>
                   <Toggle
                     label={t.menuBarClockSeconds}

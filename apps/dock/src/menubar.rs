@@ -122,6 +122,9 @@ const BLUETOOTH_CHANGED: u32 = WM_APP + 34;
 const MUSIC_FOCUS_LOST: u32 = WM_APP + 35;
 const VOLUME_TIMER: usize = 4;
 const PROGRESS_TIMER: usize = 5;
+const VOLUME_POPUP_TIMER: usize = 10;
+const VOLUME_POPUP_AUTO_HIDE_MS: u32 = 1_500;
+const VOLUME_SCROLL_STEP: i32 = 2;
 /// The system monitor's samples (issue #64): every 2 s while it shows, and
 /// a first one soon after it appears.
 const MONITOR_TIMER: usize = 6;
@@ -759,6 +762,12 @@ pub struct MenuBar {
     /// What the clock opens (`Config::menu_bar_clock_target`). Not drawn, so
     /// it lives outside `widgets` and changing it redraws nothing.
     clock_target: Option<String>,
+    /// Scroll the mouse wheel over the menu bar to adjust volume (`Config::menu_bar_scroll_volume`).
+    scroll_volume: bool,
+    /// True while `Island::Volume` was opened by a wheel scroll and auto-hides after inactivity.
+    volume_scroll_popup: bool,
+    /// Sub-notch remainder for high-resolution scroll wheels.
+    volume_wheel_remainder: i32,
     usage: Option<UsageMonitor>,
     /// Where each provider sits in the closed island, as screen x.
     usage_anchors: Vec<(Provider, i32)>,
@@ -842,6 +851,7 @@ pub enum MirrorEvent {
     FoldDone,
     /// Time to look whether Windows' tray flyout is still open.
     TrayTick,
+    VolumePopupTimeout,
     Dismiss,
 }
 
@@ -882,6 +892,7 @@ unsafe extern "system" fn mirror_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
         WM_TIMER if w.0 == POINTER_TIMER => MirrorEvent::CheckPointer,
         WM_TIMER if w.0 == HIDE_ANIMATION_TIMER => MirrorEvent::FinishHide(None),
         WM_TIMER if w.0 == VOLUME_TIMER => MirrorEvent::VolumeFlush,
+        WM_TIMER if w.0 == VOLUME_POPUP_TIMER => MirrorEvent::VolumePopupTimeout,
         WM_TIMER if w.0 == PROGRESS_TIMER => MirrorEvent::ProgressTick,
         WM_TIMER if w.0 == FOLD_TIMER => MirrorEvent::FoldDone,
         WM_TIMER if w.0 == TRAY_TIMER => MirrorEvent::TrayTick,
@@ -962,6 +973,7 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
         }
         WM_TIMER if w.0 == POINTER_TIMER => app::menu_bar_check_pointer(),
         WM_TIMER if w.0 == VOLUME_TIMER => app::menu_bar_volume_flush(),
+        WM_TIMER if w.0 == VOLUME_POPUP_TIMER => app::menu_bar_volume_popup_timeout(),
         WM_TIMER if w.0 == PROGRESS_TIMER => app::menu_bar_progress_tick(),
         WM_TIMER if w.0 == MONITOR_TIMER => app::menu_bar_monitor_tick(),
         WM_TIMER if w.0 == TRAY_TIMER => app::menu_bar_tray_tick(),
@@ -1594,6 +1606,9 @@ impl MenuBar {
             },
             widgets,
             clock_target: None,
+            scroll_volume: true,
+            volume_scroll_popup: false,
+            volume_wheel_remainder: 0,
             usage: usage_enabled.then(|| UsageMonitor::new(hwnd.0 as isize, USAGE_CHANGED)),
             usage_anchors: Vec::new(),
             cue: None,
@@ -1766,6 +1781,7 @@ impl MenuBar {
             let mut bar = Self::create_mirror(gfx, display, self.hide_setting, self.widgets)?;
             bar.set_smart_hide(self.smart)?;
             bar.set_clock_target(self.clock_target.as_deref());
+            bar.set_scroll_volume(self.scroll_volume);
             bar.visible = self.visible;
             bar.picture.clone_from(&self.picture);
             self.mirrors.push(bar);
@@ -2122,6 +2138,19 @@ impl MenuBar {
         }
     }
 
+    /// Whether scrolling the mouse wheel over the menu bar adjusts system volume.
+    pub fn set_scroll_volume(&mut self, enabled: bool) {
+        for mirror in &mut self.mirrors {
+            mirror.set_scroll_volume(enabled);
+        }
+        if self.scroll_volume != enabled {
+            self.scroll_volume = enabled;
+            if !enabled {
+                self.volume_wheel_remainder = 0;
+            }
+        }
+    }
+
     /// The pointer reached the top edge or left the bar.
     pub fn hover(&mut self, gfx: &Gfx, inside: bool) -> Result<()> {
         // The volume slider is a menu: it stays until dismissed, and so does
@@ -2132,6 +2161,7 @@ impl MenuBar {
             return Ok(());
         }
         if !inside && self.panel.take().is_some() {
+            self.clear_volume_scroll_popup();
             self.refresh(gfx)?;
         }
         if !self.auto_hide || self.revealed == inside {
@@ -2356,7 +2386,17 @@ impl MenuBar {
             self.queue_volume(span, y);
             return self.paint_volume_preview(gfx);
         }
-        let span = if y >= (self.bounds.bottom - self.bounds.top) as f32 {
+        let bar_height = (self.bounds.bottom - self.bounds.top) as f32;
+        if self.panel == Some(Island::Volume) && self.volume_scroll_popup {
+            if y >= bar_height && x >= self.panel_span.left && x < self.panel_span.right {
+                // Pointer entered the volume popup: switch to normal interactive lifetime.
+                self.clear_volume_scroll_popup();
+            } else if y >= bar_height {
+                self.dismiss_island(gfx)?;
+            }
+            return self.hover(gfx, true);
+        }
+        let span = if y >= bar_height {
             self.panel_span
         } else {
             self.triggers_span
@@ -2370,6 +2410,7 @@ impl MenuBar {
     }
 
     pub fn dismiss_island(&mut self, gfx: &Gfx) -> Result<()> {
+        self.clear_volume_scroll_popup();
         self.cancel_progress();
         self.release_volume(None)?;
         if self.panel.take().is_some() {
@@ -4680,26 +4721,109 @@ impl MenuBar {
         unsafe {
             SetCapture(self.hwnd);
         }
+        self.clear_volume_scroll_popup();
         self.queue_volume(span, y);
         self.paint_volume_preview(gfx)
     }
 
-    pub fn scroll_usage_at(&mut self, point: POINT, delta: i16) -> Result<bool> {
+    pub fn scroll_at(&mut self, gfx: &Gfx, point: POINT, delta: i16) -> Result<bool> {
         if !self.visible || (self.auto_hide && !self.revealed) || delta == 0 {
             return Ok(false);
         }
-        let Some(viewport) = &self.usage_viewport else {
-            return Ok(false);
-        };
         let (x, y) = (
             (point.x - self.bounds.left) as f32,
             (point.y - self.bounds.top) as f32,
         );
-        let (left, top, right, bottom) = viewport.bounds;
-        if x < left || x >= right || y < top || y >= bottom {
+        if let Some(viewport) = &self.usage_viewport {
+            let (left, top, right, bottom) = viewport.bounds;
+            if x >= left && x < right && y >= top && y < bottom {
+                return self.scroll_usage(-f32::from(delta) / 120.0 * 48.0);
+            }
+        }
+        if !self.scroll_volume {
             return Ok(false);
         }
-        self.scroll_usage(-f32::from(delta) / 120.0 * 48.0)
+        let in_bar = point.x >= self.bounds.left
+            && point.x < self.bounds.right
+            && point.y >= self.bounds.top
+            && point.y < self.bounds.bottom;
+        let in_volume_panel = self.panel == Some(Island::Volume)
+            && point.y >= self.bounds.bottom
+            && point.y < hit_zones(self.hwnd.0 as isize).panel_bottom
+            && x >= self.panel_span.left
+            && x < self.panel_span.right;
+        if !in_bar && !in_volume_panel {
+            return Ok(false);
+        }
+        let current = self
+            .status
+            .volume
+            .or_else(|| self.audio.as_mut().and_then(AudioWatch::volume));
+        let Some(current) = current else {
+            return Ok(false);
+        };
+        let Some(next) = stepped_volume_percent(
+            current.percent,
+            &mut self.volume_wheel_remainder,
+            delta,
+            VOLUME_SCROLL_STEP,
+        ) else {
+            return Ok(true);
+        };
+        if let Some(audio) = &mut self.audio
+            && let Err(error) = audio.set_percent(next)
+        {
+            muelle_shell::log::line(&format!("ajustar volumen: {error:#}"));
+            return Ok(true);
+        }
+        let updated = Volume {
+            muted: next == 0 && current.muted,
+            level: volume_level(next),
+            percent: next,
+        };
+        self.status.volume = Some(updated);
+        if let Some(mirror) = &mut self.mirror
+            && let Some(source) = &mut mirror.source
+        {
+            source.status.volume = Some(updated);
+        }
+        if self.panel != Some(Island::Volume) {
+            self.volume_scroll_popup = true;
+            self.open_volume_panel(gfx)?;
+        } else {
+            self.apply_volume_reading(gfx, Some(updated))?;
+        }
+        if self.volume_scroll_popup {
+            // SAFETY: Auto-hide timer on our own live window.
+            unsafe {
+                SetTimer(
+                    Some(self.hwnd),
+                    VOLUME_POPUP_TIMER,
+                    VOLUME_POPUP_AUTO_HIDE_MS,
+                    None,
+                );
+            }
+        }
+        Ok(true)
+    }
+
+    pub fn volume_popup_timeout(&mut self, gfx: &Gfx) -> Result<()> {
+        let was_scroll_popup = self.volume_scroll_popup;
+        self.clear_volume_scroll_popup();
+        if was_scroll_popup && self.panel == Some(Island::Volume) && self.volume_drag.is_none() {
+            self.dismiss_island(gfx)?;
+        }
+        Ok(())
+    }
+
+    fn clear_volume_scroll_popup(&mut self) {
+        if self.volume_scroll_popup {
+            self.volume_scroll_popup = false;
+            // SAFETY: Our own short-lived scroll popup timer.
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), VOLUME_POPUP_TIMER);
+            }
+        }
     }
 
     fn scroll_usage(&mut self, delta: f32) -> Result<bool> {
@@ -4813,6 +4937,31 @@ fn clock_tick_delay_ms(seconds: u16, millis: u16, show_seconds: bool) -> u32 {
     } else {
         let elapsed = u32::from(seconds) * 1000 + u32::from(millis);
         60_000 - elapsed.min(59_900) + 50
+    }
+}
+
+fn stepped_volume_percent(
+    current: u8,
+    remainder: &mut i32,
+    delta: i16,
+    step: i32,
+) -> Option<u8> {
+    const WHEEL_DELTA: i32 = 120;
+    let total = *remainder + i32::from(delta);
+    let notches = total / WHEEL_DELTA;
+    *remainder = total % WHEEL_DELTA;
+    if notches == 0 {
+        return None;
+    }
+    Some((i32::from(current) + notches * step).clamp(0, 100) as u8)
+}
+
+fn volume_level(percent: u8) -> u8 {
+    match percent {
+        0 => 0,
+        1..=33 => 1,
+        34..=66 => 2,
+        _ => 3,
     }
 }
 
@@ -7630,5 +7779,31 @@ mod mascot_tests {
         assert_eq!(clock_tick_delay_ms(0, 0, false), 60_050);
         assert_eq!(clock_tick_delay_ms(30, 500, false), 29_550);
         assert_eq!(clock_tick_delay_ms(59, 999, false), 150);
+    }
+
+    #[test]
+    fn stepped_volume_percent_steps_by_two_and_clamps() {
+        let mut rem = 0;
+        assert_eq!(stepped_volume_percent(50, &mut rem, 120, 2), Some(52));
+        assert_eq!(rem, 0);
+        assert_eq!(stepped_volume_percent(52, &mut rem, -120, 2), Some(50));
+        assert_eq!(stepped_volume_percent(99, &mut rem, 120, 2), Some(100));
+        assert_eq!(stepped_volume_percent(1, &mut rem, -120, 2), Some(0));
+        // High-resolution wheel accumulates until a full notch is reached.
+        assert_eq!(stepped_volume_percent(50, &mut rem, 40, 2), None);
+        assert_eq!(stepped_volume_percent(50, &mut rem, 40, 2), None);
+        assert_eq!(stepped_volume_percent(50, &mut rem, 40, 2), Some(52));
+        assert_eq!(rem, 0);
+    }
+
+    #[test]
+    fn volume_level_maps_percent_to_speaker_glyph_steps() {
+        assert_eq!(volume_level(0), 0);
+        assert_eq!(volume_level(1), 1);
+        assert_eq!(volume_level(33), 1);
+        assert_eq!(volume_level(34), 2);
+        assert_eq!(volume_level(66), 2);
+        assert_eq!(volume_level(67), 3);
+        assert_eq!(volume_level(100), 3);
     }
 }

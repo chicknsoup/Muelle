@@ -376,8 +376,9 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
                 MirrorEvent::CheckPointer if !menu_open => bar.check_pointer(&gfx)?,
                 MirrorEvent::CheckPointer => {}
                 MirrorEvent::FinishHide(epoch) => bar.finish_hide(&gfx, epoch)?,
-                MirrorEvent::Scroll(point, delta) => used = bar.scroll_usage_at(point, delta)?,
+                MirrorEvent::Scroll(point, delta) => used = bar.scroll_at(&gfx, point, delta)?,
                 MirrorEvent::VolumeFlush => bar.flush_volume()?,
+                MirrorEvent::VolumePopupTimeout => bar.volume_popup_timeout(&gfx)?,
                 MirrorEvent::ProgressTick => bar.progress_tick(&gfx)?,
                 MirrorEvent::FoldDone => bar.finish_fold()?,
                 MirrorEvent::TrayTick => bar.follow_windows_tray(&gfx)?,
@@ -405,10 +406,17 @@ pub fn menu_bar_slider_press(x: f32, y: f32) {
 }
 
 pub fn menu_bar_scrolled(point: POINT, delta: i16) -> bool {
-    with_app_value("desplazar uso de IA", |app| match &mut app.menubar {
-        Some(bar) => bar.scroll_usage_at(point, delta),
+    with_app_value("desplazar barra superior", |app| match &mut app.menubar {
+        Some(bar) => bar.scroll_at(&app.gfx, point, delta),
         None => Ok(false),
     })
+}
+
+pub fn menu_bar_volume_popup_timeout() {
+    with_app("ocultar volumen", |app| match &mut app.menubar {
+        Some(bar) => bar.volume_popup_timeout(&app.gfx),
+        None => Ok(()),
+    });
 }
 
 pub fn menu_bar_slider_release(point: Option<(f32, f32)>) -> bool {

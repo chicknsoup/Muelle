@@ -114,6 +114,8 @@ export interface Config {
   menuBarClockTarget: string | null;
   /** Show seconds in the menu bar clock. */
   menuBarClockSeconds?: boolean;
+  /** Scroll the mouse wheel over the menu bar to adjust system volume. */
+  menuBarScrollVolume?: boolean;
   accessoryBattery: boolean;
   weather?: boolean;
   weatherLocation?: WeatherLocation | null;

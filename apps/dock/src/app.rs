@@ -107,9 +107,9 @@ pub use events::{
     menu_bar_monitor_tick, menu_bar_music_focus_lost, menu_bar_music_key, menu_bar_pointer_moved,
     menu_bar_progress_tick, menu_bar_registry_changed, menu_bar_scrolled, menu_bar_slider_press,
     menu_bar_slider_release, menu_bar_tick, menu_bar_tray_tick, menu_bar_volume_flush,
-    multi_window_view_dismiss, multi_window_view_middle_click, multi_window_view_press,
-    multi_window_view_release, multi_window_view_scroll, multi_window_view_tick, tray_menu_input,
-    tray_menu_tick,
+    menu_bar_volume_popup_timeout, multi_window_view_dismiss, multi_window_view_middle_click,
+    multi_window_view_press, multi_window_view_release, multi_window_view_scroll,
+    multi_window_view_tick, tray_menu_input, tray_menu_tick,
 };
 pub(crate) use input::primary_button_down;
 pub use lifecycle::{request_quit, run};

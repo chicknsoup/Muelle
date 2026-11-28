@@ -76,6 +76,8 @@
   "menuBarNotificationsHint": "Ouvre le centre de notifications Windows.",
   "menuBarClockSeconds": "Afficher les secondes",
   "menuBarClockSecondsHint": "Inclure les secondes dans l’horloge de la barre des menus.",
+  "menuBarScrollVolume": "Volume à la molette",
+  "menuBarScrollVolumeHint": "Utilisez la molette sur la barre des menus pour régler le volume.",
   "clockTarget": "L’horloge ouvre",
   "clockTargetDefault": "Notifications et calendrier.",
   "clockTargetChoose": "Choisir…",
