@@ -15,6 +15,7 @@ import {
   type Language,
   type UpdateInfo,
   type WindowsPreferences,
+  DOCK_SIZE,
   ICON_SIZE,
   MAX_MAGNIFIED_SIZE,
   CONTROL_TILES,
@@ -481,6 +482,28 @@ export function App() {
                     onChange={(iconSize) => update({ iconSize })}
                   />
                 </Row>
+                <Row label={t.dockSizeAuto} hint={t.dockSizeAutoHint}>
+                  <Toggle
+                    label={t.dockSizeAuto}
+                    checked={config.dockSize == null}
+                    onChange={(auto) =>
+                      update({
+                        dockSize: auto
+                          ? null
+                          : Math.min(DOCK_SIZE.max, Math.max(DOCK_SIZE.min, config.iconSize + 18)),
+                      })
+                    }
+                  />
+                </Row>
+                <SubRow label={t.dockSize} open={config.dockSize != null}>
+                  <Slider
+                    label={t.dockSize}
+                    value={config.dockSize ?? Math.min(DOCK_SIZE.max, Math.max(DOCK_SIZE.min, config.iconSize + 18))}
+                    min={DOCK_SIZE.min}
+                    max={DOCK_SIZE.max}
+                    onChange={(dockSize) => update({ dockSize })}
+                  />
+                </SubRow>
                 <VisualChoices<DockDensity>
                   label={t.dockDensity}
                   value={config.dockDensity ?? "normal"}

@@ -178,6 +178,7 @@ impl App {
             auto_hide: self.config.auto_hide,
             smart_hide: self.config.smart_hide,
             icon_size: self.config.icon_size,
+            dock_size: self.config.dock_size,
             density: self.config.dock_density,
             max_scale: self.config.max_scale(),
             indicators: self.config.show_indicators,
@@ -213,6 +214,7 @@ impl App {
             icon: key.icon_size as f32,
             gap,
             padding,
+            dock_height: key.dock_size.map(|size| size as f32),
             ..Metrics::DEFAULT
         }
         .scaled(scale);

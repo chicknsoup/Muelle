@@ -65,6 +65,9 @@ pub struct Config {
     pub smart_hide: bool,
     /// Icon side at rest, in logical pixels.
     pub icon_size: u32,
+    /// Optional explicit dock thickness in logical pixels; `None` sizes the dock
+    /// automatically from `icon_size` and `dock_density`.
+    pub dock_size: Option<u32>,
     pub magnification: bool,
     /// Side of the icon under the cursor, in logical pixels.
     pub magnified_size: u32,
@@ -375,6 +378,7 @@ pub enum Appearance {
 }
 
 pub const ICON_SIZE_RANGE: (u32, u32) = (24, 96);
+pub const DOCK_SIZE_RANGE: (u32, u32) = (28, 120);
 pub const MAX_MAGNIFIED_SIZE: u32 = 160;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -506,6 +510,9 @@ impl Config {
     #[must_use]
     pub fn sanitized(mut self) -> Self {
         self.icon_size = self.icon_size.clamp(ICON_SIZE_RANGE.0, ICON_SIZE_RANGE.1);
+        self.dock_size = self
+            .dock_size
+            .map(|size| size.clamp(DOCK_SIZE_RANGE.0, DOCK_SIZE_RANGE.1));
         self.magnified_size = self
             .magnified_size
             .clamp(self.icon_size, MAX_MAGNIFIED_SIZE);
@@ -555,6 +562,7 @@ impl Default for Config {
             auto_hide: false,
             smart_hide: true,
             icon_size: 48,
+            dock_size: None,
             magnification: true,
             dock_position: DockPosition::Bottom,
             dock_density: DockDensity::Normal,

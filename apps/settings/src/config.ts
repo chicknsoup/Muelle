@@ -88,6 +88,7 @@ export interface Config {
   autoHide: boolean;
   smartHide: boolean;
   iconSize: number;
+  dockSize?: number | null;
   magnification: boolean;
   magnifiedSize: number;
   dockPosition: DockPosition;
@@ -156,6 +157,7 @@ export interface Config {
 }
 
 export const ICON_SIZE = { min: 24, max: 96 } as const;
+export const DOCK_SIZE = { min: 28, max: 120 } as const;
 export const MAX_MAGNIFIED_SIZE = 160;
 
 export const loadConfig = () => invoke<Config>("get_config");

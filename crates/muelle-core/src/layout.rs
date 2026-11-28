@@ -10,6 +10,9 @@ pub struct Metrics {
     pub icon: f32,
     pub gap: f32,
     pub padding: f32,
+    /// Optional explicit dock thickness (height on bottom, width on sides).
+    /// When `None`, defaults to `icon + 2 * padding`.
+    pub dock_height: Option<f32>,
     pub separator_width: f32,
     pub separator_margin: f32,
 }
@@ -21,6 +24,7 @@ impl Metrics {
         // built-in margin, so the dock provides the spacing.
         gap: 12.0,
         padding: 9.0,
+        dock_height: None,
         separator_width: 1.0,
         separator_margin: 7.0,
     };
@@ -31,6 +35,7 @@ impl Metrics {
             icon: self.icon * scale,
             gap: self.gap * scale,
             padding: self.padding * scale,
+            dock_height: self.dock_height.map(|height| height * scale),
             // Keep the divider at least one pixel wide so it remains visible.
             separator_width: (self.separator_width * scale).max(1.0),
             separator_margin: self.separator_margin * scale,
@@ -70,6 +75,10 @@ pub struct Layout {
 #[must_use]
 pub fn layout(items: &[ItemKind], metrics: &Metrics) -> Layout {
     let m = metrics;
+    let height = m
+        .dock_height
+        .map_or(m.icon + 2.0 * m.padding, |custom| custom.max(m.icon));
+    let cross_padding = (height - m.icon) * 0.5;
     let mut x = m.padding;
     let slots: Vec<Slot> = items
         .iter()
@@ -77,13 +86,13 @@ pub fn layout(items: &[ItemKind], metrics: &Metrics) -> Layout {
             let rect = match kind {
                 ItemKind::Icon => Rect {
                     x,
-                    y: m.padding,
+                    y: cross_padding,
                     width: m.icon,
                     height: m.icon,
                 },
                 ItemKind::Separator => Rect {
                     x: x + m.separator_margin,
-                    y: m.padding + m.icon * 0.1,
+                    y: cross_padding + m.icon * 0.1,
                     width: m.separator_width,
                     height: m.icon * 0.8,
                 },
@@ -100,7 +109,7 @@ pub fn layout(items: &[ItemKind], metrics: &Metrics) -> Layout {
     Layout {
         width: content_end + m.padding,
         elastic_width: content_end + m.padding,
-        height: m.icon + 2.0 * m.padding,
+        height,
         slots,
     }
 }
@@ -159,5 +168,26 @@ mod tests {
     #[test]
     fn scaled_should_keep_separator_at_least_one_pixel() {
         assert_eq!(M.scaled(0.5).separator_width, 1.0);
+    }
+
+    #[test]
+    fn custom_dock_height_centers_icons_and_never_shrinks_below_icon() {
+        let taller = Metrics {
+            icon: 40.0,
+            dock_height: Some(80.0),
+            ..M
+        };
+        let result = layout(&[ItemKind::Icon], &taller);
+        assert_eq!(result.height, 80.0);
+        assert_eq!(result.slots[0].rect.y, 20.0);
+
+        let shorter = Metrics {
+            icon: 48.0,
+            dock_height: Some(32.0),
+            ..M
+        };
+        let clamped = layout(&[ItemKind::Icon], &shorter);
+        assert_eq!(clamped.height, 48.0);
+        assert_eq!(clamped.slots[0].rect.y, 0.0);
     }
 }

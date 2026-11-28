@@ -583,6 +583,7 @@ struct StageKey {
     auto_hide: bool,
     smart_hide: bool,
     icon_size: u32,
+    dock_size: Option<u32>,
     density: DockDensity,
     max_scale: f32,
     indicators: bool,
