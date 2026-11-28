@@ -36,7 +36,8 @@ use super::{
     HSHELL_FLASH, HSHELL_LANGUAGE, HSHELL_REDRAW, HSHELL_RUDEAPPACTIVATED, HSHELL_WINDOWACTIVATED,
     HSHELL_WINDOWDESTROYED, LAST_FRONT, LEAVE_TIMER, MASCOT_TIMER, Outside,
     PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC, PBT_POWERSETTINGCHANGE, PINS_CHANGED,
-    PINS_DELAY_MS, PINS_TIMER, PREVIEW_TIMER, REFRESH_DELAY_MS, REFRESH_TIMER, SHELL_HOOK,
+    PINS_DELAY_MS, PINS_TIMER, PREPARE_MINIMIZE, PREVIEW_TIMER, REFRESH_DELAY_MS, REFRESH_TIMER,
+    SHELL_HOOK,
     SPI_SETWORKAREA, SPRING_TIMER, SWITCHER_TIMER, SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED,
     TASKBAR_DELAY_MS, TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN, TASKBAR_TIMER, TRIM_TIMER,
     UPDATE_TIMER, WELCOME_TIMER, WM_MOUSELEAVE, WM_POWERBROADCAST,
@@ -1011,6 +1012,16 @@ pub(super) unsafe extern "system" fn wndproc(
             }
             Ok(())
         }),
+        _ if PREPARE_MINIMIZE.get() == Some(&msg) => {
+            let target = w.0 as isize;
+            if target != 0 {
+                with_app("preparar minimizar", |app| {
+                    app.prepare_minimize(&[target]);
+                    Ok(())
+                });
+            }
+            return LRESULT(1);
+        }
         APP_BADGES_CHANGED => with_app("insignias de Windows", App::app_badges_changed),
         crate::overlays::OVERLAYS_CHANGED => {
             with_app("insignias de apps", |app| {

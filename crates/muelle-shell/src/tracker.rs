@@ -378,14 +378,47 @@ pub fn rect_before_minimize(hwnd: isize, last_seen: Option<RECT>) -> Option<(REC
         UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi},
     };
     let window = HWND(hwnd as *mut _);
+    // When called right before minimize (from the Dock or an external pre-minimize
+    // hook), the window is still live on screen: use its exact GetWindowRect for
+    // the DWM stand-in and its exact extended frame bounds for the genie snapshot
+    // so neither start nor restore shifts by even a single pixel.
+    if let Some((whole, zoomed)) = screen_rect(hwnd) {
+        let mut frame = visible_rect(hwnd).unwrap_or(whole);
+        if zoomed {
+            // SAFETY: Read-only monitor work-area query.
+            unsafe {
+                let monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+                let mut info = MONITORINFO {
+                    cbSize: size_of::<MONITORINFO>() as u32,
+                    ..Default::default()
+                };
+                if GetMonitorInfoW(monitor, &mut info).as_bool() {
+                    let work = info.rcWork;
+                    frame = RECT {
+                        left: frame.left.max(work.left),
+                        top: frame.top.max(work.top),
+                        right: frame.right.min(work.right),
+                        bottom: frame.bottom.min(work.bottom),
+                    };
+                }
+            }
+        }
+        return Some((whole, frame));
+    }
     let mut placement = WINDOWPLACEMENT {
         length: size_of::<WINDOWPLACEMENT>() as u32,
         ..Default::default()
     };
     // SAFETY: The structure has its size initialized and lives for the call.
     unsafe { GetWindowPlacement(window, &mut placement) }.ok()?;
-    if placement.flags.0 & WPF_RESTORETOMAXIMIZED.0 == 0 {
-        let rect = last_seen.or_else(|| normal_rect(hwnd))?;
+    let maximized = placement.showCmd
+        == windows::Win32::UI::WindowsAndMessaging::SW_SHOWMAXIMIZED.0 as u32
+        || placement.flags.0 & WPF_RESTORETOMAXIMIZED.0 != 0;
+    if !maximized {
+        let rect = screen_rect(hwnd)
+            .map(|(rect, _)| rect)
+            .or(last_seen)
+            .or_else(|| normal_rect(hwnd))?;
         return Some((rect, rect));
     }
     // SAFETY: Read-only monitor, DPI and style queries.

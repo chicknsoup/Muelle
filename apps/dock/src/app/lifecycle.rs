@@ -51,7 +51,8 @@ use crate::{assets::Visuals, drop::DropTarget, gfx::Gfx, strings, thumbnails::Th
 use super::{
     APP, APPBAR_CALLBACK, ASSETS_READY, App, BIN_CHANGED, CLOAK_HOOK, CONFIG_CHANGED, DROP_WINDOW,
     FOREGROUND_HOOK, HOVER_OMEGA, LAST_FRONT, LAUNCH_BOUNCE_LIMIT, LOCATION_HOOK, MAIN_WINDOW,
-    MAX_SNAPSHOTS, MINIMIZE_HOOK, MOVESIZE_HOOK, Outside, PINS_CHANGED, PreviewOrder, SHELL_HOOK,
+    MAX_SNAPSHOTS, MINIMIZE_HOOK, MOVESIZE_HOOK, Outside, PINS_CHANGED, PREPARE_MINIMIZE,
+    PreviewOrder, SHELL_HOOK,
     SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED, TASKBAR_DELAY_MS, TASKBAR_MAX_ATTEMPTS,
     TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN, TASKBAR_TIMER, UPDATE_AFTER_START, UPDATE_EVERY,
     UPDATE_RETRY, UPDATE_TIMER, WINDOW_CLASS,
@@ -300,6 +301,20 @@ pub fn run() -> Result<()> {
         let _ = CONFIG_CHANGED.set(RegisterWindowMessageW(
             muelle_shell::dock_link::CONFIG_CHANGED,
         ));
+        let prepare_msg = RegisterWindowMessageW(muelle_shell::dock_link::PREPARE_MINIMIZE);
+        let _ = PREPARE_MINIMIZE.set(prepare_msg);
+        if prepare_msg != 0 {
+            // Allow external hooks (e.g. Windhawk) from any integrity level to
+            // notify either dock window synchronously right before a minimize.
+            for target in [visual, input] {
+                let _ = windows::Win32::UI::WindowsAndMessaging::ChangeWindowMessageFilterEx(
+                    target,
+                    prepare_msg,
+                    windows::Win32::UI::WindowsAndMessaging::MSGFLT_ALLOW,
+                    None,
+                );
+            }
+        }
         MAIN_WINDOW.store(visual.0 as isize, Ordering::Relaxed);
         // The dock inherits the "ignore Ctrl+C" attribute from its parent
         // (some tools enable it), so clear it to ensure Ctrl+C is handled.

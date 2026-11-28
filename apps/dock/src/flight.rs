@@ -74,19 +74,18 @@ use windows::{
         SpriteVisual,
     },
     Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
+        Foundation::{HWND, LPARAM, LRESULT, RECT, SIZE, WPARAM},
         Graphics::Dwm::{
-            DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION,
-            DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE, DwmRegisterThumbnail,
-            DwmUnregisterThumbnail, DwmUpdateThumbnailProperties,
+            DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION, DWM_TNP_RECTSOURCE,
+            DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE, DwmFlush, DwmQueryThumbnailSourceSize,
+            DwmRegisterThumbnail, DwmUnregisterThumbnail, DwmUpdateThumbnailProperties,
         },
         System::{LibraryLoader::GetModuleHandleW, WinRT::Composition::ICompositorDesktopInterop},
         UI::WindowsAndMessaging::{
-            CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_TOPMOST, RegisterClassW,
-            SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+            CreateWindowExW, DefWindowProcW, DestroyWindow, GetClassNameW, HWND_TOPMOST, IsIconic,
+            RegisterClassW, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
             SetWindowPos, ShowWindow, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-            WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-            WS_POPUP,
+            WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
         },
     },
     core::{HSTRING, Interface, h, w},
@@ -109,11 +108,26 @@ const OVERLAP_ROWS: f32 = 1.0;
 const FRAMES_TO_AIM: u32 = 2;
 /// Frames the strips and the stand-in overlap before the stand-in goes.
 const HANDOVER_FRAMES: u32 = 2;
+/// Minimum overlap duration so high-refresh displays also wait for the
+/// compositor to present the first strip frame before dropping the stand-in.
+const HANDOVER_MIN_DURATION: Duration = Duration::from_millis(35);
 /// The dock's own thumbnail fades in over the last part of the animation.
 const LANDING_START: f32 = 0.8;
-/// How long the last frame of a restore stays up, so the real window has
-/// certainly appeared underneath it.
-const SETTLE: Duration = Duration::from_millis(120);
+/// Extra margin after the CPU clock reaches `seconds` on a restore flight so
+/// the asynchronous DirectComposition keyframe animation has definitely
+/// reached its flat final frame before `SW_RESTORE` reveals the real window.
+const RESTORE_GPU_LAG: Duration = Duration::from_millis(50);
+/// How long the last frame of a restore stays opaque after the real window is
+/// no longer iconic, so WinUI 3 / Mica apps finish their wake-up repaint.
+const SETTLE: Duration = Duration::from_millis(160);
+/// Windows 11 File Explorer (`CabinetWClass`) hosts a WinUI 3 XAML Islands
+/// command bar/toolbar that takes longer to re-layout after `SW_RESTORE`.
+const SETTLE_EXPLORER: Duration = Duration::from_millis(280);
+/// Brief cross-fade out of the restore overlay so any subtle active/Mica tint
+/// difference blends smoothly instead of snapping.
+const RESTORE_FADE: Duration = Duration::from_millis(80);
+/// Upper bound on waiting for the restored window to leave the iconic state.
+const SETTLE_MAX: Duration = Duration::from_millis(550);
 /// Abandon a stalled screen copy instead of keeping its overlay and frame loop alive.
 const CAPTURE_TIMEOUT: Duration = Duration::from_millis(750);
 const FLIGHT_TIMEOUT: Duration = Duration::from_secs(2);
@@ -318,8 +332,14 @@ enum Phase {
         /// strips, until they are certainly on screen.
         stand_in: Option<(isize, u32)>,
     },
-    /// A restore has reached full size and waits for the real window.
-    Settling { until: Instant },
+    /// A restore has reached full size and waits for the real window to
+    /// un-minimize and finish repainting underneath the 1:1 overlay, then
+    /// cross-fades the overlay out.
+    Settling {
+        started: Instant,
+        unminimized_at: Option<Instant>,
+        fade_started: Option<Instant>,
+    },
 }
 
 pub struct Flight {
@@ -371,6 +391,7 @@ fn is_empty(rect: RECT) -> bool {
 }
 
 /// Averages each 2×2 block of pixels into one.
+#[cfg(test)]
 fn halved(image: &IconImage) -> IconImage {
     let (width, height) = ((image.width / 2).max(1), (image.height / 2).max(1));
     let stride = image.width as usize * 4;
@@ -492,11 +513,12 @@ fn cut(
             // Bring this strip's first row to the top of the visual.
             brush.SetTransformMatrix(Matrix3x2::translation(0.0, -top))?;
             // The visual has the strip's natural size; its animated scale
-            // squeezes it into place.
+            // squeezes it into place. Clamp the last strip so OVERLAP_ROWS
+            // never overhangs past the bottom edge of the window.
             let visual = compositor.CreateSpriteVisual()?;
             visual.SetSize(Vector2 {
                 X: image.width as f32,
-                Y: rows + OVERLAP_ROWS,
+                Y: (rows + OVERLAP_ROWS).min((image.height as f32 - top).max(rows)),
             })?;
             visual.SetBrush(&brush)?;
             children.InsertAtTop(&visual)?;
@@ -606,6 +628,42 @@ fn launch(
     Ok(())
 }
 
+fn is_explorer_window(hwnd: HWND) -> bool {
+    let mut class = [0u16; 32];
+    // SAFETY: Read-only class name query into a stack buffer.
+    let len = unsafe { GetClassNameW(hwnd, &mut class) } as usize;
+    const CABINET: &[u16] = &[
+        b'C' as u16,
+        b'a' as u16,
+        b'b' as u16,
+        b'i' as u16,
+        b'n' as u16,
+        b'e' as u16,
+        b't' as u16,
+        b'W' as u16,
+        b'C' as u16,
+        b'l' as u16,
+        b'a' as u16,
+        b's' as u16,
+        b's' as u16,
+    ];
+    len == CABINET.len() && &class[..len] == CABINET
+}
+
+/// Smoothly fades out the restore overlay so subtle Mica/active-titlebar
+/// differences blend instead of snapping.
+fn fade_out(gfx: &Gfx, root: &ContainerVisual, duration: Duration) -> Result<()> {
+    let compositor = &gfx.compositor;
+    let animation = compositor.CreateScalarKeyFrameAnimation()?;
+    animation.SetDuration(TimeSpan {
+        Duration: (duration.as_secs_f64() * 1e7) as i64,
+    })?;
+    animation.InsertKeyFrame(0.0, 1.0)?;
+    animation.InsertKeyFrame(1.0, 0.0)?;
+    root.StartAnimation(h!("Opacity"), &animation)?;
+    Ok(())
+}
+
 /// Nothing is drawn below the slot: strips vanish as they enter it.
 fn clip_at_slot(gfx: &Gfx, root: &ContainerVisual, genie: &Genie, turn: Turn) -> Result<()> {
     let below = turn.size().1 - genie.slot.bottom;
@@ -625,6 +683,61 @@ fn local(rect: RECT, screen: RECT) -> Edges {
     }
 }
 
+/// Computes `(rcSource, rcDestination)` for `DwmUpdateThumbnailProperties` so
+/// the stand-in always draws the exact visible pixels 1:1 into non-negative
+/// coordinates inside `stand` (avoiding DWM clamping/scaling on negative
+/// maximized borders).
+fn thumbnail_rects(from: RECT, visible: RECT, screen: RECT, thumb_size: SIZE) -> (RECT, RECT) {
+    let dest = RECT {
+        left: visible.left - screen.left,
+        top: visible.top - screen.top,
+        right: visible.right - screen.left,
+        bottom: visible.bottom - screen.top,
+    };
+    let from_w = (from.right - from.left).max(1);
+    let from_h = (from.bottom - from.top).max(1);
+    let vis_w = (visible.right - visible.left).max(1);
+    let vis_h = (visible.bottom - visible.top).max(1);
+    let src = if thumb_size.cx <= 0 || thumb_size.cy <= 0 {
+        RECT {
+            left: (visible.left - from.left).max(0),
+            top: (visible.top - from.top).max(0),
+            right: (visible.right - from.left).max(1),
+            bottom: (visible.bottom - from.top).max(1),
+        }
+    } else if (thumb_size.cx - vis_w).abs() <= 2 && (thumb_size.cy - vis_h).abs() <= 2 {
+        // DWM already cropped invisible borders from this window's thumbnail surface.
+        RECT {
+            left: 0,
+            top: 0,
+            right: thumb_size.cx,
+            bottom: thumb_size.cy,
+        }
+    } else if thumb_size.cx == from_w && thumb_size.cy == from_h {
+        // Standard Win32/DWM window: thumbnail surface matches GetWindowRect.
+        RECT {
+            left: (visible.left - from.left).clamp(0, thumb_size.cx),
+            top: (visible.top - from.top).clamp(0, thumb_size.cy),
+            right: (visible.right - from.left).clamp(0, thumb_size.cx),
+            bottom: (visible.bottom - from.top).clamp(0, thumb_size.cy),
+        }
+    } else {
+        // Scale proportionally if DWM reports a DPI-scaled source surface.
+        let sx = f64::from(thumb_size.cx) / f64::from(from_w);
+        let sy = f64::from(thumb_size.cy) / f64::from(from_h);
+        RECT {
+            left: ((f64::from(visible.left - from.left) * sx).round() as i32)
+                .clamp(0, thumb_size.cx),
+            top: ((f64::from(visible.top - from.top) * sy).round() as i32).clamp(0, thumb_size.cy),
+            right: ((f64::from(visible.right - from.left) * sx).round() as i32)
+                .clamp(0, thumb_size.cx),
+            bottom: ((f64::from(visible.bottom - from.top) * sy).round() as i32)
+                .clamp(0, thumb_size.cy),
+        }
+    };
+    (src, dest)
+}
+
 impl Flight {
     /// Puts up the stand-in of a window that is being minimized, where it was
     /// (`from`, a screen rectangle; `screen` is the monitor the overlay
@@ -639,10 +752,14 @@ impl Flight {
         hwnd: isize,
         from: RECT,
         frame: RECT,
-        screen: RECT,
+        placement: Placement,
         seconds: f32,
-        edge: DockEdge,
     ) -> Option<Self> {
+        let Placement {
+            screen,
+            edge,
+            behind,
+        } = placement;
         let turn = Turn::new(edge, screen);
         // A timed-out GDI call cannot be cancelled safely. Keep at most one
         // outstanding copy, including a worker whose overlay was abandoned.
@@ -679,25 +796,23 @@ impl Flight {
                 let _ = DestroyWindow(overlay);
                 return None;
             };
-            // The stand-in: the whole window, exactly where it was.
+            let thumb_size = DwmQueryThumbnailSourceSize(thumbnail).unwrap_or_default();
+            let (rc_source, rc_destination) = thumbnail_rects(from, visible, screen, thumb_size);
+            // The stand-in: exact visible pixels at exact screen coordinates.
             let properties = DWM_THUMBNAIL_PROPERTIES {
-                dwFlags: DWM_TNP_RECTDESTINATION
+                dwFlags: DWM_TNP_RECTSOURCE
+                    | DWM_TNP_RECTDESTINATION
                     | DWM_TNP_VISIBLE
                     | DWM_TNP_OPACITY
                     | DWM_TNP_SOURCECLIENTAREAONLY,
-                rcDestination: RECT {
-                    left: from.left - screen.left,
-                    top: from.top - screen.top,
-                    right: from.right - screen.left,
-                    bottom: from.bottom - screen.top,
-                },
+                rcSource: rc_source,
+                rcDestination: rc_destination,
                 opacity: 255,
                 fVisible: true.into(),
                 fSourceClientAreaOnly: false.into(),
-                ..Default::default()
             };
             let _ = DwmUpdateThumbnailProperties(thumbnail, &properties);
-            let _ = ShowWindow(overlay, SW_SHOWNOACTIVATE);
+            let _ = show_overlay(overlay, behind);
             let _ = SetWindowPos(
                 stand,
                 Some(overlay),
@@ -711,16 +826,21 @@ impl Flight {
         };
         // Copying the screen takes 30-80 ms however small the rectangle, so it
         // runs on a worker from the first moment instead of holding the dock.
-        // GDI reads what DWM composes next, and that includes the stand-in.
+        // Wait for one DWM frame so the stand-in thumbnail is composed before
+        // GDI reads the screen, preventing a blank-desktop capture.
         let (sender, shot) = channel();
         let capture = thread::Builder::new()
             .name("muelle-capture".into())
             .spawn(move || {
                 let _permit = capture_permit;
+                // SAFETY: Synchronizes with the next DWM composition frame.
+                unsafe {
+                    let _ = DwmFlush();
+                }
                 let shot = screen::capture(visible).map(|image| {
                     let image = turn.image(image);
                     Captured {
-                        restore: halved(&image),
+                        restore: image.clone(),
                         image,
                     }
                 });
@@ -763,6 +883,93 @@ impl Flight {
             restoring: false,
             restore_pending: false,
             captured: None,
+        })
+    }
+
+    /// Starts a minimize flight *before* the real window hides (called from Dock
+    /// click or pre-minimize hook). Captures the live window directly from the
+    /// screen, presents the exact strips at `t = 0` over the live window (zero
+    /// pixel shift, no DWM thumbnail stand-in), flushes DWM, and launches the
+    /// genie flight immediately.
+    pub fn start_captured(
+        gfx: &Gfx,
+        hwnd: isize,
+        frame: RECT,
+        slot: RECT,
+        placement: Placement,
+        seconds: f32,
+    ) -> Option<Self> {
+        let Placement {
+            screen,
+            edge,
+            behind,
+        } = placement;
+        let visible = intersect(frame, screen);
+        if is_empty(visible) {
+            return None;
+        }
+        let turn = Turn::new(edge, screen);
+        let raw = screen::capture(visible)?;
+        let image = turn.image(raw);
+        let (overlay, target, root) = create_overlay(gfx, screen)?;
+        let genie = Genie {
+            window: turn.edges(local(visible, screen)),
+            slot: turn.edges(local(slot, screen)),
+        };
+        let size = (image.width as f32, image.height as f32);
+        let drive = turn
+            .apply(&root)
+            .and_then(|()| clip_at_slot(gfx, &root, &genie, turn))
+            .and_then(|()| cut(gfx, &root, &image, image.height))
+            .and_then(|pieces| bind(gfx, &genie, &pieces, size, false));
+        let Ok(drive) = drive else {
+            // SAFETY: Our own window, destroyed once.
+            unsafe {
+                let _ = DestroyWindow(overlay);
+            }
+            return None;
+        };
+        if show_overlay(overlay, behind).is_err() {
+            // SAFETY: Our own window, destroyed once.
+            unsafe {
+                let _ = DestroyWindow(overlay);
+            }
+            return None;
+        }
+        // Present the exact t=0 strips on screen before the real window hides.
+        // SAFETY: Synchronizes with the next DWM composition frame.
+        unsafe {
+            let _ = DwmFlush();
+        }
+        if launch(gfx, &genie, &drive, false, seconds).is_err() {
+            // SAFETY: Our own window, destroyed once.
+            unsafe {
+                let _ = DestroyWindow(overlay);
+            }
+            return None;
+        }
+        Some(Self {
+            hwnd,
+            created_at: Instant::now(),
+            seconds,
+            foreground: tracker::foreground_window(),
+            overlay,
+            stand: None,
+            _target: target,
+            root,
+            screen,
+            turn,
+            source: visible,
+            genie,
+            aimed: true,
+            phase: Phase::Flying {
+                start: Instant::now(),
+                _drive: drive,
+                stand_in: None,
+            },
+            restoring: false,
+            restore_pending: false,
+            captured: Some((image, visible)),
         })
     }
 
@@ -885,28 +1092,71 @@ impl Flight {
             } => {
                 if let Some((thumbnail, frames)) = stand_in {
                     *frames += 1;
-                    if *frames > HANDOVER_FRAMES {
+                    if *frames > HANDOVER_FRAMES
+                        && now.saturating_duration_since(*start) >= HANDOVER_MIN_DURATION
+                    {
                         // The strips are on screen by now: the stand-in can go.
                         // SAFETY: `thumbnail` came from DwmRegisterThumbnail and is released once.
                         unsafe {
                             let _ = DwmUnregisterThumbnail(*thumbnail);
+                            if let Some(stand) = self.stand {
+                                let _ = ShowWindow(stand, SW_HIDE);
+                            }
                         }
                         *stand_in = None;
                     }
                 }
-                let t = now.saturating_duration_since(*start).as_secs_f32() / self.seconds;
-                if t < 1.0 {
+                let elapsed = now.saturating_duration_since(*start);
+                let target = Duration::from_secs_f32(self.seconds)
+                    + if self.restoring {
+                        RESTORE_GPU_LAG
+                    } else {
+                        Duration::ZERO
+                    };
+                if elapsed < target {
                     return true;
                 }
                 if !self.restoring {
                     return false;
                 }
                 self.phase = Phase::Settling {
-                    until: now + SETTLE,
+                    started: now,
+                    unminimized_at: None,
+                    fade_started: None,
                 };
                 true
             }
-            Phase::Settling { until } => now < *until,
+            Phase::Settling {
+                started,
+                unminimized_at,
+                fade_started,
+            } => {
+                if let Some(fading) = *fade_started {
+                    return now.saturating_duration_since(fading) < RESTORE_FADE;
+                }
+                let timed_out = now.saturating_duration_since(*started) >= SETTLE_MAX;
+                if !timed_out {
+                    let iconic = unsafe { IsIconic(HWND(self.hwnd as *mut _)).as_bool() };
+                    if iconic {
+                        return true;
+                    }
+                    let since = *unminimized_at.get_or_insert(now);
+                    let settle = if is_explorer_window(HWND(self.hwnd as *mut _)) {
+                        SETTLE_EXPLORER
+                    } else {
+                        SETTLE
+                    };
+                    if now.saturating_duration_since(since) < settle {
+                        return true;
+                    }
+                }
+                if fade_out(gfx, &self.root, RESTORE_FADE).is_ok() {
+                    *fade_started = Some(now);
+                    true
+                } else {
+                    false
+                }
+            }
         }
     }
 
@@ -1111,6 +1361,68 @@ mod tests {
     }
 
     #[test]
+    fn thumbnail_rects_crop_invisible_borders_and_keep_destination_non_negative() {
+        let screen = RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
+        let from = RECT {
+            left: -8,
+            top: 20,
+            right: 1928,
+            bottom: 1088,
+        };
+        let visible = RECT {
+            left: 0,
+            top: 28,
+            right: 1920,
+            bottom: 1080,
+        };
+        let (src, dest) = thumbnail_rects(
+            from,
+            visible,
+            screen,
+            SIZE {
+                cx: 1936,
+                cy: 1068,
+            },
+        );
+        assert_eq!(
+            src,
+            RECT {
+                left: 8,
+                top: 8,
+                right: 1928,
+                bottom: 1060,
+            }
+        );
+        assert_eq!(dest, visible);
+
+        // When DWM reports the already-cropped visible surface size.
+        let (src_uwp, dest_uwp) = thumbnail_rects(
+            from,
+            visible,
+            screen,
+            SIZE {
+                cx: 1920,
+                cy: 1052,
+            },
+        );
+        assert_eq!(
+            src_uwp,
+            RECT {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1052,
+            }
+        );
+        assert_eq!(dest_uwp, visible);
+    }
+
+    #[test]
     fn restoring_cannot_take_focus_back_after_the_user_switches_apps() {
         assert!(!activation_is_current(true, 10, 30, 20));
         assert!(activation_is_current(true, 10, 30, 10));
@@ -1275,9 +1587,12 @@ mod native_tests {
             source.0.0 as isize,
             from,
             from,
-            screen,
+            Placement {
+                screen,
+                edge: DockEdge::Bottom,
+                behind: None,
+            },
             0.5,
-            DockEdge::Bottom,
         )
         .ok_or_else(|| anyhow::anyhow!("could not create the native animation"))?;
         let overlay = flight.overlay;

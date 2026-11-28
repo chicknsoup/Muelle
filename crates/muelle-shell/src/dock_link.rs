@@ -14,6 +14,9 @@ use windows::{
 pub const DOCK_WINDOW_CLASS: PCWSTR = w!("MuelleWindow");
 /// Name of the registered window message meaning "the configuration file changed".
 pub const CONFIG_CHANGED: PCWSTR = w!("Muelle.ConfigChanged");
+/// Name of the registered window message meaning "a window (`wParam` = HWND) is
+/// about to be minimized; put up the genie stand-in before it hides".
+pub const PREPARE_MINIMIZE: PCWSTR = w!("Muelle.PrepareMinimize");
 /// A direct selection in Settings requests a finite preview after reloading.
 pub const PREVIEW_MASCOT: usize = 1;
 /// `true` if a dock is running in this session.

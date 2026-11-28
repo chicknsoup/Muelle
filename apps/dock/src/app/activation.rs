@@ -234,6 +234,63 @@ impl App {
         }
     }
 
+    /// Puts up the genie overlay *before* the real window hides so the desktop
+    /// never flashes through and there is zero pixel shift from a DWM stand-in.
+    pub(super) fn prepare_minimize(&mut self, windows: &[isize]) {
+        if self.fullscreen
+            || !self.config.genie
+            || !animations_enabled()
+            || !self.flights.is_empty()
+            || windows.is_empty()
+        {
+            return;
+        }
+        for &hwnd in windows {
+            self.remember_rect(hwnd);
+        }
+        if let Some(screen) = self.stage.as_ref().map(|stage| stage.key.screen) {
+            let behind = (!self.config.show_minimized).then_some(self.visual);
+            for &hwnd in windows {
+                let last_seen = self.last_rects.get(&hwnd).copied();
+                let Some((_, frame)) = tracker::rect_before_minimize(hwnd, last_seen) else {
+                    continue;
+                };
+                let aspect =
+                    (frame.right - frame.left) as f32 / (frame.bottom - frame.top).max(1) as f32;
+                let Some(slot) = self.minimized_slot(hwnd, aspect) else {
+                    continue;
+                };
+                if let Some(flight) = Flight::start_captured(
+                    &self.gfx,
+                    hwnd,
+                    frame,
+                    slot,
+                    FlightPlacement {
+                        screen,
+                        edge: self.position(),
+                        behind,
+                    },
+                    self.config.genie_speed.seconds(),
+                ) {
+                    self.flights.push(flight);
+                    self.last_frame = Instant::now();
+                    let _ = self.render();
+                    return;
+                }
+            }
+        }
+        // Fallback when the slot is not yet on the dock (e.g. show_minimized).
+        self.show_stand_ins(windows);
+        if !self.flights.is_empty() {
+            self.aim_flights();
+            let _ = self.render();
+            // SAFETY: Let DWM present the stand-in before the real window hides.
+            unsafe {
+                let _ = windows::Win32::Graphics::Dwm::DwmFlush();
+            }
+        }
+    }
+
     pub(super) fn show_stand_ins(&mut self, windows: &[isize]) {
         // Respect "Animation effects" being turned off in Windows settings.
         // One genie at a time: minimizing everything at once (Win+D) would
@@ -244,6 +301,7 @@ impl App {
         let Some(screen) = self.stage.as_ref().map(|stage| stage.key.screen) else {
             return;
         };
+        let behind = (!self.config.show_minimized).then_some(self.visual);
         for &hwnd in windows {
             let last_seen = self.last_rects.get(&hwnd).copied();
             let Some((from, frame)) = tracker::rect_before_minimize(hwnd, last_seen) else {
@@ -254,9 +312,12 @@ impl App {
                 hwnd,
                 from,
                 frame,
-                screen,
+                FlightPlacement {
+                    screen,
+                    edge: self.position(),
+                    behind,
+                },
                 self.config.genie_speed.seconds(),
-                self.position(),
             ) {
                 self.flights.push(flight);
                 self.last_frame = Instant::now();
