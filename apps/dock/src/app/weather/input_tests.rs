@@ -83,6 +83,7 @@ fn mount(app: &mut App, edge: DockEdge) -> Result<(POINT, POINT)> {
             smart_hide: app.config.smart_hide,
             icon_size: 48,
             dock_size: None,
+            icon_style: muelle_config::IconStyle::default(),
             density: app.config.dock_density,
             max_scale: 1.6,
             indicators: false,

@@ -46,7 +46,7 @@ use std::{
 };
 
 use anyhow::Result;
-use muelle_config::{Config, DockDensity};
+use muelle_config::{Config, DockDensity, IconStyle};
 use muelle_core::{
     attention::Attention,
     frame::{DockEdge, Frame as DockFrame},
@@ -584,6 +584,7 @@ struct StageKey {
     smart_hide: bool,
     icon_size: u32,
     dock_size: Option<u32>,
+    icon_style: IconStyle,
     density: DockDensity,
     max_scale: f32,
     indicators: bool,
@@ -743,7 +744,7 @@ pub(crate) struct App {
     /// Scale, theme and icon pixel size the cached assets were drawn for.
     /// Scale, theme, icon size and dock edge the assets were drawn for
     /// (labels point at their icon, so they depend on the edge).
-    assets_for: Option<(f32, crate::appearance::Look, u32, DockEdge)>,
+    assets_for: Option<(f32, crate::appearance::Look, u32, DockEdge, IconStyle)>,
     placeholder: Option<CompositionSurfaceBrush>,
     remove_label: Option<LabelBrush>,
     config: Config,

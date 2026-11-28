@@ -10,12 +10,17 @@ import {
   type DockAutoHideSpeed,
   type DockHidingMode,
   type GenieSpeed,
+  type IconBackground,
+  type IconShape,
   type MascotCharacter,
   type IslandStyle,
   type Language,
   type UpdateInfo,
   type WindowsPreferences,
   DOCK_SIZE,
+  ICON_BG_OPACITY,
+  ICON_CORNER_RADIUS,
+  ICON_PADDING,
   ICON_SIZE,
   MAX_MAGNIFIED_SIZE,
   CONTROL_TILES,
@@ -502,6 +507,79 @@ export function App() {
                     min={DOCK_SIZE.min}
                     max={DOCK_SIZE.max}
                     onChange={(dockSize) => update({ dockSize })}
+                  />
+                </SubRow>
+                <Row label={t.iconShape}>
+                  <Segmented<IconShape>
+                    label={t.iconShape}
+                    value={config.iconShape ?? "original"}
+                    options={[
+                      { value: "original", label: t.iconShapeOriginal },
+                      { value: "rounded", label: t.iconShapeRounded },
+                      { value: "circle", label: t.iconShapeCircle },
+                    ]}
+                    onChange={(iconShape) => update({ iconShape })}
+                  />
+                </Row>
+                <SubRow label={t.iconCornerRadius} open={(config.iconShape ?? "original") === "rounded"}>
+                  <Slider
+                    label={t.iconCornerRadius}
+                    value={config.iconCornerRadius ?? 22}
+                    min={ICON_CORNER_RADIUS.min}
+                    max={ICON_CORNER_RADIUS.max}
+                    unit="%"
+                    onChange={(iconCornerRadius) => update({ iconCornerRadius })}
+                  />
+                </SubRow>
+                <SubRow label={t.iconPadding} open={(config.iconShape ?? "original") !== "original"}>
+                  <Slider
+                    label={t.iconPadding}
+                    value={config.iconPadding ?? 14}
+                    min={ICON_PADDING.min}
+                    max={ICON_PADDING.max}
+                    unit="%"
+                    onChange={(iconPadding) => update({ iconPadding })}
+                  />
+                </SubRow>
+                <SubRow label={t.iconBackground} open={(config.iconShape ?? "original") !== "original"}>
+                  <Select<IconBackground>
+                    label={t.iconBackground}
+                    value={config.iconBackground ?? "theme"}
+                    options={[
+                      { value: "theme", label: t.iconBackgroundTheme },
+                      { value: "adaptive", label: t.iconBackgroundAdaptive },
+                      { value: "custom", label: t.iconBackgroundCustom },
+                      { value: "none", label: t.iconBackgroundNone },
+                    ]}
+                    onChange={(iconBackground) => update({ iconBackground })}
+                  />
+                </SubRow>
+                <SubRow
+                  label={t.iconBackgroundColor}
+                  open={(config.iconShape ?? "original") !== "original" && (config.iconBackground ?? "theme") === "custom"}
+                >
+                  <div className="color-picker">
+                    <input
+                      type="color"
+                      className="color-swatch"
+                      aria-label={t.iconBackgroundColor}
+                      value={config.iconBackgroundColor ?? "#ffffff"}
+                      onChange={(event) => update({ iconBackgroundColor: event.target.value })}
+                    />
+                    <span className="color-hex">{config.iconBackgroundColor ?? "#ffffff"}</span>
+                  </div>
+                </SubRow>
+                <SubRow
+                  label={t.iconBackgroundOpacity}
+                  open={(config.iconShape ?? "original") !== "original" && (config.iconBackground ?? "theme") !== "none"}
+                >
+                  <Slider
+                    label={t.iconBackgroundOpacity}
+                    value={config.iconBackgroundOpacity ?? 85}
+                    min={ICON_BG_OPACITY.min}
+                    max={ICON_BG_OPACITY.max}
+                    unit="%"
+                    onChange={(iconBackgroundOpacity) => update({ iconBackgroundOpacity })}
                   />
                 </SubRow>
                 <VisualChoices<DockDensity>

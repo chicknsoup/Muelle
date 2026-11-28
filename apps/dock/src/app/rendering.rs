@@ -179,6 +179,7 @@ impl App {
             smart_hide: self.config.smart_hide,
             icon_size: self.config.icon_size,
             dock_size: self.config.dock_size,
+            icon_style: self.config.icon_style(),
             density: self.config.dock_density,
             max_scale: self.config.max_scale(),
             indicators: self.config.show_indicators,
@@ -270,6 +271,7 @@ impl App {
             scale,
             key.look,
             edge,
+            key.icon_style,
         );
 
         let magnifier = Magnifier {

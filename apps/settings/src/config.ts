@@ -7,6 +7,8 @@ export type MascotCharacter = "crab" | "cat" | "fox" | "capybara" | "mochi" | "g
 export type DockPosition = "left" | "bottom" | "right";
 export type DockDensity = "compact" | "normal" | "spacious";
 export type DockAutoHideSpeed = "smooth" | "normal" | "fast";
+export type IconShape = "original" | "rounded" | "circle";
+export type IconBackground = "theme" | "adaptive" | "custom" | "none";
 /** View of the existing two settings; saved atomically as a mutually exclusive pair. */
 export type DockHidingMode = "visible" | "automatic" | "intelligent";
 /** `auto` follows Windows' light or dark mode. */
@@ -89,6 +91,12 @@ export interface Config {
   smartHide: boolean;
   iconSize: number;
   dockSize?: number | null;
+  iconShape?: IconShape;
+  iconCornerRadius?: number;
+  iconPadding?: number;
+  iconBackground?: IconBackground;
+  iconBackgroundColor?: string;
+  iconBackgroundOpacity?: number;
   magnification: boolean;
   magnifiedSize: number;
   dockPosition: DockPosition;
@@ -158,6 +166,9 @@ export interface Config {
 
 export const ICON_SIZE = { min: 24, max: 96 } as const;
 export const DOCK_SIZE = { min: 28, max: 120 } as const;
+export const ICON_CORNER_RADIUS = { min: 0, max: 50 } as const;
+export const ICON_PADDING = { min: 0, max: 30 } as const;
+export const ICON_BG_OPACITY = { min: 0, max: 100 } as const;
 export const MAX_MAGNIFIED_SIZE = 160;
 
 export const loadConfig = () => invoke<Config>("get_config");

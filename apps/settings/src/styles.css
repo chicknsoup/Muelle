@@ -520,6 +520,29 @@ input:focus-visible {
   user-select: none;
 }
 
+.color-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.color-swatch {
+  width: 28px;
+  height: 24px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--hover);
+  cursor: pointer;
+}
+
+.color-hex {
+  font-size: 11px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+  text-transform: uppercase;
+}
+
 .sr-only,
 .visual-choice input {
   position: absolute;

@@ -19,13 +19,14 @@ impl App {
         scale: f32,
         look: crate::appearance::Look,
         edge: DockEdge,
+        icon_style: muelle_config::IconStyle,
     ) {
         let light = look.light;
-        if self.assets_for != Some((scale, look, wanted, edge)) {
+        if self.assets_for != Some((scale, look, wanted, edge, icon_style)) {
             self.assets.clear();
             self.remove_label = None;
             self.placeholder = None;
-            self.assets_for = Some((scale, look, wanted, edge));
+            self.assets_for = Some((scale, look, wanted, edge, icon_style));
         }
         if self.remove_label.is_none() {
             self.remove_label = self.gfx.label_brush(text().remove, scale, light, edge).ok();
@@ -58,11 +59,13 @@ impl App {
                     .collect();
                 let icon = self
                     .gfx
-                    .group_brush(
+                    .group_brush_styled(
                         wanted,
                         &images,
                         entry.members.len(),
                         crate::scene::Theme::new(look).group_style(),
+                        icon_style,
+                        light,
                     )
                     .inspect_err(|error| eprintln!("muelle: icono del grupo `{id}`: {error:#}"))
                     .ok()
@@ -127,7 +130,7 @@ impl App {
                 continue;
             }
             if id == START_ID {
-                let icon = self.gfx.start_brush(wanted).ok();
+                let icon = self.gfx.start_brush_styled(wanted, icon_style, light).ok();
                 let label = self.gfx.label_brush(text().start, scale, light, edge).ok();
                 self.assets.insert(
                     id.clone(),
@@ -145,7 +148,7 @@ impl App {
                     let image = visual.unbadged.as_ref().unwrap_or(&visual.icon);
                     let side = wanted.min(image.width);
                     self.gfx
-                        .icon_brush(image, side)
+                        .icon_brush_styled(image, side, icon_style, light)
                         .inspect_err(|error| eprintln!("muelle: icono de `{id}`: {error:#}"))
                         .ok()
                 })

@@ -68,6 +68,18 @@ pub struct Config {
     /// Optional explicit dock thickness in logical pixels; `None` sizes the dock
     /// automatically from `icon_size` and `dock_density`.
     pub dock_size: Option<u32>,
+    /// Uniform icon shape on the dock (`original` keeps each app's native silhouette).
+    pub icon_shape: IconShape,
+    /// Corner radius percentage (0..=50) when `icon_shape` is `rounded`.
+    pub icon_corner_radius: u32,
+    /// Inner padding percentage (0..=30) inside the uniform icon frame.
+    pub icon_padding: u32,
+    /// Background fill style behind uniform dock icons.
+    pub icon_background: IconBackground,
+    /// Hex color (`#RRGGBB`) used when `icon_background` is `custom`.
+    pub icon_background_color: String,
+    /// Background opacity percentage (0..=100) when `icon_background` is not `none`.
+    pub icon_background_opacity: u32,
     pub magnification: bool,
     /// Side of the icon under the cursor, in logical pixels.
     pub magnified_size: u32,
@@ -380,6 +392,70 @@ pub enum Appearance {
 pub const ICON_SIZE_RANGE: (u32, u32) = (24, 96);
 pub const DOCK_SIZE_RANGE: (u32, u32) = (28, 120);
 pub const MAX_MAGNIFIED_SIZE: u32 = 160;
+pub const ICON_CORNER_RADIUS_RANGE: (u32, u32) = (0, 50);
+pub const ICON_PADDING_RANGE: (u32, u32) = (0, 30);
+pub const ICON_BG_OPACITY_RANGE: (u32, u32) = (0, 100);
+pub const DEFAULT_ICON_BG_COLOR: &str = "#ffffff";
+
+/// Uniform icon shape applied to dock icons.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum IconShape {
+    Rounded,
+    Circle,
+    #[default]
+    #[serde(other)]
+    Original,
+}
+
+/// Background fill style for uniform dock icons.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum IconBackground {
+    Adaptive,
+    Custom,
+    None,
+    #[default]
+    #[serde(other)]
+    Theme,
+}
+
+/// Copyable resolved icon style used as a render/cache key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IconStyle {
+    pub shape: IconShape,
+    pub corner_radius: u32,
+    pub padding: u32,
+    pub background: IconBackground,
+    pub background_rgb: (u8, u8, u8),
+    pub background_opacity: u32,
+}
+
+impl Default for IconStyle {
+    fn default() -> Self {
+        Self {
+            shape: IconShape::Original,
+            corner_radius: 22,
+            padding: 14,
+            background: IconBackground::Theme,
+            background_rgb: (255, 255, 255),
+            background_opacity: 85,
+        }
+    }
+}
+
+/// Parses a `#RRGGBB` hex color into `(r, g, b)`.
+#[must_use]
+pub fn parse_hex_rgb(raw: &str) -> Option<(u8, u8, u8)> {
+    let hex = raw.trim().strip_prefix('#')?;
+    if hex.len() != 6 || !hex.is_ascii() {
+        return None;
+    }
+    let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+    Some((r, g, b))
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -513,6 +589,20 @@ impl Config {
         self.dock_size = self
             .dock_size
             .map(|size| size.clamp(DOCK_SIZE_RANGE.0, DOCK_SIZE_RANGE.1));
+        self.icon_corner_radius = self
+            .icon_corner_radius
+            .clamp(ICON_CORNER_RADIUS_RANGE.0, ICON_CORNER_RADIUS_RANGE.1);
+        self.icon_padding = self
+            .icon_padding
+            .clamp(ICON_PADDING_RANGE.0, ICON_PADDING_RANGE.1);
+        self.icon_background_opacity = self
+            .icon_background_opacity
+            .clamp(ICON_BG_OPACITY_RANGE.0, ICON_BG_OPACITY_RANGE.1);
+        self.icon_background_color = parse_hex_rgb(&self.icon_background_color)
+            .map_or_else(
+                || DEFAULT_ICON_BG_COLOR.to_owned(),
+                |(r, g, b)| format!("#{r:02x}{g:02x}{b:02x}"),
+            );
         self.magnified_size = self
             .magnified_size
             .clamp(self.icon_size, MAX_MAGNIFIED_SIZE);
@@ -540,6 +630,25 @@ impl Config {
         self
     }
 
+    /// Resolved icon styling parameters for dock icon rendering and caching.
+    #[must_use]
+    pub fn icon_style(&self) -> IconStyle {
+        IconStyle {
+            shape: self.icon_shape,
+            corner_radius: self
+                .icon_corner_radius
+                .clamp(ICON_CORNER_RADIUS_RANGE.0, ICON_CORNER_RADIUS_RANGE.1),
+            padding: self
+                .icon_padding
+                .clamp(ICON_PADDING_RANGE.0, ICON_PADDING_RANGE.1),
+            background: self.icon_background,
+            background_rgb: parse_hex_rgb(&self.icon_background_color).unwrap_or((255, 255, 255)),
+            background_opacity: self
+                .icon_background_opacity
+                .clamp(ICON_BG_OPACITY_RANGE.0, ICON_BG_OPACITY_RANGE.1),
+        }
+    }
+
     /// Scale of the icon under the cursor (1.0 = no magnification).
     #[must_use]
     pub fn max_scale(&self) -> f32 {
@@ -563,6 +672,12 @@ impl Default for Config {
             smart_hide: true,
             icon_size: 48,
             dock_size: None,
+            icon_shape: IconShape::Original,
+            icon_corner_radius: 22,
+            icon_padding: 14,
+            icon_background: IconBackground::Theme,
+            icon_background_color: DEFAULT_ICON_BG_COLOR.to_owned(),
+            icon_background_opacity: 85,
             magnification: true,
             dock_position: DockPosition::Bottom,
             dock_density: DockDensity::Normal,
@@ -1550,6 +1665,45 @@ mod tests {
         assert_eq!(value["menuBarClockSeconds"], true);
         assert_eq!(value["menuBarScrollVolume"], false);
         assert_eq!(serde_json::from_value::<Config>(value)?, custom);
+        Ok(())
+    }
+
+    #[test]
+    fn dock_size_and_icon_style_defaults_sanitize_and_round_trip()
+    -> Result<(), serde_json::Error> {
+        let missing: Config = serde_json::from_str(r#"{}"#)?;
+        assert_eq!(missing.dock_size, None);
+        assert_eq!(missing.icon_shape, IconShape::Original);
+        assert_eq!(missing.icon_corner_radius, 22);
+        assert_eq!(missing.icon_padding, 14);
+        assert_eq!(missing.icon_background, IconBackground::Theme);
+        assert_eq!(missing.icon_background_color, "#ffffff");
+        assert_eq!(missing.icon_background_opacity, 85);
+
+        let raw: Config = serde_json::from_str(
+            r##"{
+                "dockSize": 10,
+                "iconShape": "rounded",
+                "iconCornerRadius": 80,
+                "iconPadding": 50,
+                "iconBackground": "custom",
+                "iconBackgroundColor": "#1A2B3C",
+                "iconBackgroundOpacity": 150
+            }"##,
+        )?;
+        let clean = raw.sanitized();
+        assert_eq!(clean.dock_size, Some(28));
+        assert_eq!(clean.icon_shape, IconShape::Rounded);
+        assert_eq!(clean.icon_corner_radius, 50);
+        assert_eq!(clean.icon_padding, 30);
+        assert_eq!(clean.icon_background, IconBackground::Custom);
+        assert_eq!(clean.icon_background_color, "#1a2b3c");
+        assert_eq!(clean.icon_background_opacity, 100);
+        assert_eq!(clean.icon_style().background_rgb, (0x1a, 0x2b, 0x3c));
+        assert_eq!(
+            serde_json::from_str::<Config>(&serde_json::to_string(&clean)?)?,
+            clean
+        );
         Ok(())
     }
 }

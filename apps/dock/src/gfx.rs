@@ -20,8 +20,10 @@ pub enum WeatherGlyph {
 }
 
 use anyhow::{Context, Result};
+use muelle_config::{IconBackground, IconShape, IconStyle};
 use muelle_core::frame::DockEdge;
 use muelle_shell::icons::IconImage;
+use std::mem::ManuallyDrop;
 use windows::{
     Foundation::Size,
     Graphics::DirectX::{DirectXAlphaMode, DirectXPixelFormat},
@@ -41,14 +43,15 @@ use windows::{
                     D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
                     D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT,
                 },
-                D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1,
-                D2D1_BUFFER_PRECISION_8BPC_UNORM, D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED,
-                D2D1_COLOR_SPACE_SRGB, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE,
-                D2D1_EXTEND_MODE_CLAMP, D2D1_INTERPOLATION_MODE,
-                D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
-                D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
+                D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_OPTIONS_NONE,
+                D2D1_BITMAP_PROPERTIES1, D2D1_BUFFER_PRECISION_8BPC_UNORM,
+                D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED, D2D1_COLOR_SPACE_SRGB,
+                D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
+                D2D1_INTERPOLATION_MODE, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+                D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_LAYER_OPTIONS1_NONE,
+                D2D1_LAYER_PARAMETERS1, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
                 D2D1_PRIMITIVE_BLEND_COPY, D2D1_PRIMITIVE_BLEND_SOURCE_OVER, D2D1_ROUNDED_RECT,
-                D2D1CreateDevice, ID2D1Device, ID2D1DeviceContext,
+                D2D1CreateDevice, ID2D1Device, ID2D1DeviceContext, ID2D1Geometry,
             },
             Direct3D::D3D_DRIVER_TYPE_WARP,
             Direct3D11::{
@@ -271,6 +274,46 @@ impl Gfx {
         self.draw(side, side, |dc| {
             let quality = D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC;
             draw_image(dc, icon, side as f32, side as f32, quality)
+        })
+    }
+
+    /// Draws an app/system icon with optional uniform shape, padding, and background.
+    pub fn icon_brush_styled(
+        &self,
+        icon: &IconImage,
+        side: u32,
+        style: IconStyle,
+        light: bool,
+    ) -> Result<CompositionSurfaceBrush> {
+        if style.shape == IconShape::Original {
+            return self.icon_brush(icon, side);
+        }
+        let size = side as f32;
+        let inset = size * 0.02;
+        let tile = size - 2.0 * inset;
+        let radius = icon_tile_radius(tile, style);
+        let pad = tile * (style.padding as f32 / 100.0);
+        let shape = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left: inset,
+                top: inset,
+                right: size - inset,
+                bottom: size - inset,
+            },
+            radiusX: radius,
+            radiusY: radius,
+        };
+        let bg = icon_background_color(style, light, Some(icon));
+        let inner = D2D_RECT_F {
+            left: inset + pad,
+            top: inset + pad,
+            right: size - inset - pad,
+            bottom: size - inset - pad,
+        };
+        self.draw(side, side, |dc| {
+            draw_uniform_icon_frame(dc, shape, size, bg, light, |dc| {
+                draw_image_in(dc, icon, inner, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC)
+            })
         })
     }
 
@@ -586,6 +629,7 @@ impl Gfx {
     /// With more than four apps the last cell counts the others. `icons` are
     /// the first apps' images (`None` while one is loading); `count` is how
     /// many apps the group has.
+    #[cfg(test)]
     pub fn group_brush(
         &self,
         side: u32,
@@ -593,25 +637,50 @@ impl Gfx {
         count: usize,
         style: GroupStyle,
     ) -> Result<CompositionSurfaceBrush> {
+        self.group_brush_styled(side, icons, count, style, IconStyle::default(), false)
+    }
+
+    pub fn group_brush_styled(
+        &self,
+        side: u32,
+        icons: &[Option<&IconImage>],
+        count: usize,
+        style: GroupStyle,
+        icon_style: IconStyle,
+        light: bool,
+    ) -> Result<CompositionSurfaceBrush> {
         let size = side as f32;
         let inset = size * 0.02;
         let tile = size - 2.0 * inset;
-        let radius = tile * 0.225;
-        let pad = tile * 0.075;
+        let radius = if icon_style.shape == IconShape::Original {
+            tile * 0.225
+        } else {
+            icon_tile_radius(tile, icon_style)
+        };
+        let extra_pad = if icon_style.shape == IconShape::Original {
+            0.0
+        } else {
+            tile * (icon_style.padding as f32 / 200.0)
+        };
+        let pad = tile * 0.075 + extra_pad;
         let gap = tile * 0.05;
-        let cell = (tile - 2.0 * pad - gap) / 2.0;
+        let cell = ((tile - 2.0 * pad - gap) / 2.0).max(2.0);
         let stroke = (size * 0.012).max(0.8);
         let more = if count > 4 {
             Some(self.centered_text(&format!("+{}", count - 3), cell * 0.5, cell)?)
         } else {
             None
         };
+        let custom_fill = (icon_style.shape != IconShape::Original)
+            .then(|| icon_background_color(icon_style, light, None))
+            .flatten();
         self.draw(side, side, |dc| {
             let half = stroke / 2.0;
             // SAFETY: Brushes, the text layout and the images stay alive
             // through the drawing calls.
             unsafe {
-                let fill = dc.CreateSolidColorBrush(&color_float(style.fill), None)?;
+                let fill_color = custom_fill.unwrap_or_else(|| color_float(style.fill));
+                let fill = dc.CreateSolidColorBrush(&fill_color, None)?;
                 dc.FillRoundedRectangle(
                     &D2D1_ROUNDED_RECT {
                         rect: D2D_RECT_F {
@@ -1008,8 +1077,44 @@ impl Gfx {
         })
     }
 
-    pub fn start_brush(&self, side: u32) -> Result<CompositionSurfaceBrush> {
+    pub fn start_brush_styled(
+        &self,
+        side: u32,
+        style: IconStyle,
+        light: bool,
+    ) -> Result<CompositionSurfaceBrush> {
         let size = side as f32;
+        if style.shape != IconShape::Original {
+            let inset = size * 0.02;
+            let tile_side = size - 2.0 * inset;
+            let radius = icon_tile_radius(tile_side, style);
+            let pad = tile_side * (style.padding as f32 / 100.0);
+            let shape = D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: inset,
+                    top: inset,
+                    right: size - inset,
+                    bottom: size - inset,
+                },
+                radiusX: radius,
+                radiusY: radius,
+            };
+            let bg = icon_background_color(style, light, None);
+            return self.draw(side, side, |dc| {
+                draw_uniform_icon_frame(dc, shape, size, bg, light, |dc| {
+                    let inner_side = (tile_side - 2.0 * pad).max(4.0);
+                    let inner_inset = inset + pad;
+                    let inner_tile = D2D_RECT_F {
+                        left: inner_inset,
+                        top: inner_inset,
+                        right: inner_inset + inner_side,
+                        bottom: inner_inset + inner_side,
+                    };
+                    let inner_radius = inner_side * 0.225;
+                    draw_start_glyph(dc, inner_tile, inner_radius, inner_side, inner_inset)
+                })
+            });
+        }
         self.draw(side, side, |dc| {
             // Same margin and corner ratio as a macOS app icon.
             let inset = size * 0.08;
@@ -1020,74 +1125,7 @@ impl Gfx {
                 bottom: size - inset,
             };
             let radius = (size - 2.0 * inset) * 0.225;
-            let stops = [
-                D2D1_GRADIENT_STOP {
-                    position: 0.0,
-                    color: rgb(0.40, 0.80, 1.0, 1.0),
-                },
-                D2D1_GRADIENT_STOP {
-                    position: 1.0,
-                    color: rgb(0.04, 0.42, 0.95, 1.0),
-                },
-            ];
-            // SAFETY: Brushes and geometry live for the duration of the drawing calls.
-            unsafe {
-                let collection = dc.CreateGradientStopCollection(
-                    &stops,
-                    D2D1_COLOR_SPACE_SRGB,
-                    D2D1_COLOR_SPACE_SRGB,
-                    D2D1_BUFFER_PRECISION_8BPC_UNORM,
-                    D2D1_EXTEND_MODE_CLAMP,
-                    D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED,
-                )?;
-                let gradient = dc.CreateLinearGradientBrush(
-                    &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-                        startPoint: Vector2 {
-                            X: 0.0,
-                            Y: tile.top,
-                        },
-                        endPoint: Vector2 {
-                            X: 0.0,
-                            Y: tile.bottom,
-                        },
-                    },
-                    None,
-                    &collection,
-                )?;
-                dc.FillRoundedRectangle(
-                    &D2D1_ROUNDED_RECT {
-                        rect: tile,
-                        radiusX: radius,
-                        radiusY: radius,
-                    },
-                    &gradient,
-                );
-
-                // The Windows logo: four square panes split by a thin gap
-                // (0.85 of 18.5 units in its SVG), on whole pixels so the
-                // edges stay sharp at every icon size.
-                let white = dc.CreateSolidColorBrush(&rgb(1.0, 1.0, 1.0, 0.97), None)?;
-                let logo = (size * 0.44).round();
-                let gap = (logo * 0.046).round().max(1.0);
-                let pane = ((logo - gap) / 2.0).floor();
-                let origin = ((size - (2.0 * pane + gap)) / 2.0).round();
-                for row in 0..2 {
-                    for column in 0..2 {
-                        let left = origin + column as f32 * (pane + gap);
-                        let top = origin + row as f32 * (pane + gap);
-                        dc.FillRectangle(
-                            &D2D_RECT_F {
-                                left,
-                                top,
-                                right: left + pane,
-                                bottom: top + pane,
-                            },
-                            &white,
-                        );
-                    }
-                }
-            }
-            Ok(())
+            draw_start_glyph(dc, tile, radius, size, 0.0)
         })
     }
 
@@ -1563,6 +1601,212 @@ impl Gfx {
             height,
         })
     }
+}
+
+fn icon_tile_radius(tile: f32, style: IconStyle) -> f32 {
+    match style.shape {
+        IconShape::Circle => tile * 0.5,
+        IconShape::Rounded => tile * (style.corner_radius as f32 / 100.0),
+        IconShape::Original => 0.0,
+    }
+}
+
+fn adaptive_icon_rgb(icon: &IconImage, light: bool) -> Option<(u8, u8, u8)> {
+    let mut r_sum = 0u64;
+    let mut g_sum = 0u64;
+    let mut b_sum = 0u64;
+    let mut count = 0u64;
+    let stride = if icon.width >= 64 { 2 } else { 1 };
+    for y in (0..icon.height).step_by(stride) {
+        let row = (y * icon.width * 4) as usize;
+        for x in (0..icon.width).step_by(stride) {
+            let offset = row + (x * 4) as usize;
+            let Some(px) = icon.bgra.get(offset..offset + 4) else {
+                continue;
+            };
+            let a = u64::from(px[3]);
+            if a < 48 {
+                continue;
+            }
+            // Un-premultiply BGRA.
+            let b = (u64::from(px[0]) * 255 / a).min(255);
+            let g = (u64::from(px[1]) * 255 / a).min(255);
+            let r = (u64::from(px[2]) * 255 / a).min(255);
+            r_sum += r;
+            g_sum += g;
+            b_sum += b;
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return None;
+    }
+    let mix = |avg: u64, base: f32| ((avg as f32 / count as f32) * 0.55 + base * 0.45).round() as u8;
+    let base = if light { 245.0 } else { 36.0 };
+    Some((mix(r_sum, base), mix(g_sum, base), mix(b_sum, base)))
+}
+
+fn icon_background_color(
+    style: IconStyle,
+    light: bool,
+    icon: Option<&IconImage>,
+) -> Option<D2D1_COLOR_F> {
+    if style.background == IconBackground::None || style.background_opacity == 0 {
+        return None;
+    }
+    let theme_rgb = if light { (255, 255, 255) } else { (40, 42, 48) };
+    let (r, g, b) = match style.background {
+        IconBackground::Theme => theme_rgb,
+        IconBackground::Adaptive => icon
+            .and_then(|img| adaptive_icon_rgb(img, light))
+            .unwrap_or(theme_rgb),
+        IconBackground::Custom => style.background_rgb,
+        IconBackground::None => return None,
+    };
+    let alpha = (style.background_opacity as f32 / 100.0).clamp(0.0, 1.0);
+    Some(rgb(
+        f32::from(r) / 255.0,
+        f32::from(g) / 255.0,
+        f32::from(b) / 255.0,
+        alpha,
+    ))
+}
+
+fn draw_uniform_icon_frame(
+    dc: &ID2D1DeviceContext,
+    shape: D2D1_ROUNDED_RECT,
+    size: f32,
+    background: Option<D2D1_COLOR_F>,
+    light: bool,
+    draw_inner: impl FnOnce(&ID2D1DeviceContext) -> Result<()>,
+) -> Result<()> {
+    // SAFETY: Factory, geometry, brushes, and layer mask stay alive across drawing calls.
+    unsafe {
+        if let Some(bg) = background {
+            let fill = dc.CreateSolidColorBrush(&bg, None)?;
+            dc.FillRoundedRectangle(&shape, &fill);
+        }
+        let factory = dc.GetFactory()?;
+        let clip_geom = factory.CreateRoundedRectangleGeometry(&shape)?;
+        let mask: ID2D1Geometry = clip_geom.cast()?;
+        let layer = D2D1_LAYER_PARAMETERS1 {
+            contentBounds: D2D_RECT_F {
+                left: f32::NEG_INFINITY,
+                top: f32::NEG_INFINITY,
+                right: f32::INFINITY,
+                bottom: f32::INFINITY,
+            },
+            geometricMask: ManuallyDrop::new(Some(mask)),
+            maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+            maskTransform: Matrix3x2::identity(),
+            opacity: 1.0,
+            opacityBrush: ManuallyDrop::new(None),
+            layerOptions: D2D1_LAYER_OPTIONS1_NONE,
+        };
+        dc.PushLayer(&layer, None);
+        let result = draw_inner(dc);
+        dc.PopLayer();
+        let mut mask_drop = layer.geometricMask;
+        ManuallyDrop::drop(&mut mask_drop);
+        result?;
+
+        if let Some(bg) = background {
+            let stroke = (size * 0.014).max(0.8);
+            let half = stroke * 0.5;
+            let rim_color = if light {
+                rgb(0.0, 0.0, 0.0, (bg.a * 0.14).min(0.14))
+            } else {
+                rgb(1.0, 1.0, 1.0, (bg.a * 0.22).min(0.22))
+            };
+            let rim = dc.CreateSolidColorBrush(&rim_color, None)?;
+            let rim_shape = D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: shape.rect.left + half,
+                    top: shape.rect.top + half,
+                    right: shape.rect.right - half,
+                    bottom: shape.rect.bottom - half,
+                },
+                radiusX: (shape.radiusX - half).max(0.0),
+                radiusY: (shape.radiusY - half).max(0.0),
+            };
+            dc.DrawRoundedRectangle(&rim_shape, &rim, stroke, None);
+        }
+    }
+    Ok(())
+}
+
+fn draw_start_glyph(
+    dc: &ID2D1DeviceContext,
+    tile: D2D_RECT_F,
+    radius: f32,
+    size: f32,
+    offset: f32,
+) -> Result<()> {
+    let stops = [
+        D2D1_GRADIENT_STOP {
+            position: 0.0,
+            color: rgb(0.40, 0.80, 1.0, 1.0),
+        },
+        D2D1_GRADIENT_STOP {
+            position: 1.0,
+            color: rgb(0.04, 0.42, 0.95, 1.0),
+        },
+    ];
+    // SAFETY: Brushes and geometry live for the duration of the drawing calls.
+    unsafe {
+        let collection = dc.CreateGradientStopCollection(
+            &stops,
+            D2D1_COLOR_SPACE_SRGB,
+            D2D1_COLOR_SPACE_SRGB,
+            D2D1_BUFFER_PRECISION_8BPC_UNORM,
+            D2D1_EXTEND_MODE_CLAMP,
+            D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED,
+        )?;
+        let gradient = dc.CreateLinearGradientBrush(
+            &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                startPoint: Vector2 {
+                    X: 0.0,
+                    Y: tile.top,
+                },
+                endPoint: Vector2 {
+                    X: 0.0,
+                    Y: tile.bottom,
+                },
+            },
+            None,
+            &collection,
+        )?;
+        dc.FillRoundedRectangle(
+            &D2D1_ROUNDED_RECT {
+                rect: tile,
+                radiusX: radius,
+                radiusY: radius,
+            },
+            &gradient,
+        );
+
+        let white = dc.CreateSolidColorBrush(&rgb(1.0, 1.0, 1.0, 0.97), None)?;
+        let logo = (size * 0.44).round();
+        let gap = (logo * 0.046).round().max(1.0);
+        let pane = ((logo - gap) / 2.0).floor();
+        let origin = offset + ((size - (2.0 * pane + gap)) / 2.0).round();
+        for row in 0..2 {
+            for column in 0..2 {
+                let left = origin + column as f32 * (pane + gap);
+                let top = origin + row as f32 * (pane + gap);
+                dc.FillRectangle(
+                    &D2D_RECT_F {
+                        left,
+                        top,
+                        right: left + pane,
+                        bottom: top + pane,
+                    },
+                    &white,
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 fn draw_image(
