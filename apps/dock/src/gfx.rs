@@ -1993,9 +1993,7 @@ mod recovery_tests {
             "Sun 29 Nov  23:59:59",
             "Sun 29 Nov  88:88:88",
         ] {
-            let width = gfx
-                .text_brush_tabular(sample, 1.0, false, Ink::Dark)?
-                .width;
+            let width = gfx.text_brush_tabular(sample, 1.0, false, Ink::Dark)?.width;
             assert_eq!(width, baseline, "width drifted for {sample}");
         }
         Ok(())

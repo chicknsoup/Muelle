@@ -144,6 +144,41 @@ pub fn menu_bar_clicked(x: f32, y: f32) {
     });
 }
 
+pub fn menu_bar_right_clicked(x: f32, y: f32) {
+    with_app("barra superior", |app| {
+        if let Some((index, button)) = app
+            .menubar
+            .as_ref()
+            .and_then(|bar| bar.pinned_tray_at(x, y))
+        {
+            app.close_tray_menu();
+            app.click_pinned_tray(index, button, true, false);
+        }
+        Ok(())
+    });
+}
+
+pub fn menu_bar_middle_clicked(x: f32, y: f32) {
+    with_app("barra superior", |app| {
+        if let Some((index, button)) = app
+            .menubar
+            .as_ref()
+            .and_then(|bar| bar.pinned_tray_at(x, y))
+        {
+            app.close_tray_menu();
+            app.click_pinned_tray(index, button, false, true);
+        }
+        Ok(())
+    });
+}
+
+pub fn menu_bar_sync_pinned_tray() {
+    with_app("barra superior", |app| {
+        app.sync_pinned_tray();
+        Ok(())
+    });
+}
+
 /// A click at `x`, `y` on the menu bar, or its copy on another display, whose
 /// window is `window`.
 fn press_menu_bar(app: &mut App, window: isize, x: f32, y: f32) -> Result<Option<Outside>> {
@@ -198,6 +233,10 @@ fn press_menu_bar(app: &mut App, window: isize, x: f32, y: f32) -> Result<Option
         return Ok(None);
     }
     app.close_tray_menu();
+    if let Some((index, button)) = on(app, window, |bar| bar.pinned_tray_at(x, y)) {
+        app.click_pinned_tray(index, button, false, false);
+        return Ok(None);
+    }
     let gfx = app.gfx.clone();
     let Some(primary) = &mut app.menubar else {
         return Ok(None);
@@ -355,6 +394,7 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
         };
         // A click is handled as on the primary bar, once the gesture is over.
         let mut click = None;
+        let mut pinned_click = None;
         primary.with_bar(&gfx, hwnd.0 as isize, |bar| {
             match event {
                 MirrorEvent::Press(x, y) => {
@@ -370,6 +410,16 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
                     }
                     if !seek && !volume {
                         click = Some((x, y));
+                    }
+                }
+                MirrorEvent::RightClick(x, y) => {
+                    if let Some((index, button)) = bar.pinned_tray_at(x, y) {
+                        pinned_click = Some((index, button, true, false));
+                    }
+                }
+                MirrorEvent::MiddleClick(x, y) => {
+                    if let Some((index, button)) = bar.pinned_tray_at(x, y) {
+                        pinned_click = Some((index, button, false, true));
                     }
                 }
                 MirrorEvent::CaptureLost => {
@@ -390,6 +440,11 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
             }
             Ok(())
         })?;
+        if let Some((index, button, right, middle)) = pinned_click {
+            app.close_tray_menu();
+            app.click_pinned_tray(index, button, right, middle);
+            return Ok(None);
+        }
         match click {
             Some((x, y)) => press_menu_bar(app, hwnd.0 as isize, x, y),
             None => Ok(None),

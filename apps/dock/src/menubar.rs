@@ -62,9 +62,9 @@ use windows::{
             PBT_POWERSETTINGCHANGE, PostMessageW, RegisterClassW, SWP_HIDEWINDOW, SWP_NOACTIVATE,
             SWP_SHOWWINDOW, SetCursor, SetTimer, SetWindowPos, SetWindowsHookExW,
             UnhookWindowsHookEx, WH_MOUSE_LL, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CHAR,
-            WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE,
-            WM_MOUSEWHEEL, WM_NCHITTEST, WM_RBUTTONDOWN, WM_SETCURSOR, WM_SETTINGCHANGE,
-            WM_TIMECHANGE, WM_TIMER, WM_XBUTTONDOWN, WNDCLASSW, WS_EX_NOACTIVATE,
+            WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
+            WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR,
+            WM_SETTINGCHANGE, WM_TIMECHANGE, WM_TIMER, WM_XBUTTONDOWN, WNDCLASSW, WS_EX_NOACTIVATE,
             WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
         },
     },
@@ -123,6 +123,11 @@ const MUSIC_FOCUS_LOST: u32 = WM_APP + 35;
 const VOLUME_TIMER: usize = 4;
 const PROGRESS_TIMER: usize = 5;
 const VOLUME_POPUP_TIMER: usize = 10;
+/// Polls `TrayHost::generation()` while at least one tray icon is pinned.
+const PINNED_TRAY_TIMER: usize = 11;
+const PINNED_TRAY_MS: u32 = 400;
+const MAX_PINNED_TRAY: usize = 8;
+const PINNED_TRAY_ICON: f32 = 16.0;
 const VOLUME_POPUP_AUTO_HIDE_MS: u32 = 1_500;
 const VOLUME_SCROLL_STEP: i32 = 2;
 /// The system monitor's samples (issue #64): every 2 s while it shows, and
@@ -283,6 +288,8 @@ enum Action {
     TaskView,
     Widgets,
     HiddenIcons,
+    /// A notification-area icon pinned directly onto the menu bar.
+    PinnedTray(u8),
     InputLanguage,
     Microphone,
     Camera,
@@ -311,6 +318,8 @@ pub struct MenuBarWidgets {
     pub dynamic_arrow: bool,
     /// Show seconds in the clock (`Config::menu_bar_clock_seconds`).
     pub clock_seconds: bool,
+    /// Render pinned tray icons in monochrome (`Config::tray_icons_monochrome`).
+    pub tray_monochrome: bool,
 }
 
 impl Default for MenuBarWidgets {
@@ -325,7 +334,47 @@ impl Default for MenuBarWidgets {
             icon_animation: true,
             dynamic_arrow: true,
             clock_seconds: false,
+            tray_monochrome: false,
         }
+    }
+}
+
+/// One notification-area icon pinned onto the menu bar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PinnedTrayItem {
+    pub id: String,
+    pub image: Option<std::sync::Arc<muelle_shell::icons::IconImage>>,
+}
+
+/// Converts a premultiplied BGRA tray icon to monochrome/grayscale while
+/// preserving internal contrast and readability on both dark and light bars.
+fn monochrome_icon(
+    image: &muelle_shell::icons::IconImage,
+    light: bool,
+) -> muelle_shell::icons::IconImage {
+    let mut bgra = Vec::with_capacity(image.bgra.len());
+    for &[b, g, r, a] in image.bgra.as_chunks::<4>().0 {
+        if a == 0 {
+            bgra.extend_from_slice(&[0, 0, 0, 0]);
+            continue;
+        }
+        let af = f32::from(a);
+        let rf = (f32::from(r) / af).min(1.0);
+        let gf = (f32::from(g) / af).min(1.0);
+        let bf = (f32::from(b) / af).min(1.0);
+        let luma = 0.299 * rf + 0.587 * gf + 0.114 * bf;
+        let mapped = if light {
+            0.55 * luma
+        } else {
+            0.45 + 0.55 * luma
+        };
+        let c = (mapped * af).round().clamp(0.0, 255.0) as u8;
+        bgra.extend_from_slice(&[c, c, c, a]);
+    }
+    muelle_shell::icons::IconImage {
+        width: image.width,
+        height: image.height,
+        bgra,
     }
 }
 
@@ -377,6 +426,8 @@ struct Look {
     windows_tray: bool,
     /// The file of the user's picture, while one is loaded.
     picture: Option<String>,
+    /// Notification-area icons pinned onto the menu bar.
+    pinned_tray: Vec<PinnedTrayItem>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -741,6 +792,10 @@ pub struct MenuBar {
     held: Option<Action>,
     /// Windows' own tray flyout is open (see `follow_windows_tray`).
     windows_tray: bool,
+    /// Notification-area icons currently pinned onto the menu bar.
+    pinned_tray: Vec<PinnedTrayItem>,
+    /// Whether the periodic poll for pinned tray icon updates is active.
+    pinned_tray_timer: bool,
     /// The user's picture for the icon, with the file it came from.
     picture: Option<(String, muelle_shell::icons::IconImage)>,
     /// The middle of the icon, in window pixels, while it shows.
@@ -868,6 +923,8 @@ pub enum MirrorEvent {
     Press(f32, f32),
     /// Button up: ends a drag, or else is a click.
     Release(f32, f32),
+    RightClick(f32, f32),
+    MiddleClick(f32, f32),
     /// The mouse capture was lost during a drag.
     CaptureLost,
     PointerMoved(f32, f32),
@@ -899,6 +956,14 @@ unsafe extern "system" fn mirror_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
         WM_LBUTTONUP => {
             let (x, y) = at();
             MirrorEvent::Release(x, y)
+        }
+        WM_RBUTTONUP => {
+            let (x, y) = at();
+            MirrorEvent::RightClick(x, y)
+        }
+        WM_MBUTTONUP => {
+            let (x, y) = at();
+            MirrorEvent::MiddleClick(x, y)
         }
         WM_MOUSEMOVE => {
             let (x, y) = at();
@@ -983,6 +1048,16 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                 app::menu_bar_clicked(f32::from(x), f32::from(y));
             }
         }
+        WM_RBUTTONUP => {
+            let x = (l.0 & 0xFFFF) as i16;
+            let y = (l.0 >> 16) as i16;
+            app::menu_bar_right_clicked(f32::from(x), f32::from(y));
+        }
+        WM_MBUTTONUP => {
+            let x = (l.0 & 0xFFFF) as i16;
+            let y = (l.0 >> 16) as i16;
+            app::menu_bar_middle_clicked(f32::from(x), f32::from(y));
+        }
         WM_MOUSEMOVE => {
             let x = (l.0 & 0xFFFF) as i16;
             let y = (l.0 >> 16) as i16;
@@ -1006,6 +1081,7 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
         WM_TIMER if w.0 == PROGRESS_TIMER => app::menu_bar_progress_tick(),
         WM_TIMER if w.0 == MONITOR_TIMER => app::menu_bar_monitor_tick(),
         WM_TIMER if w.0 == TRAY_TIMER => app::menu_bar_tray_tick(),
+        WM_TIMER if w.0 == PINNED_TRAY_TIMER => app::menu_bar_sync_pinned_tray(),
         WM_TIMER if w.0 == FOLD_TIMER => app::menu_bar_fold_done(),
         WM_CAPTURECHANGED => {
             // Avoid reentering the app borrow inside Set/ReleaseCapture.
@@ -1676,6 +1752,8 @@ impl MenuBar {
             volume_front: 0,
             held: None,
             windows_tray: false,
+            pinned_tray: Vec::new(),
+            pinned_tray_timer: false,
             picture: None,
             icon_center: None,
             _network: primary
@@ -2816,6 +2894,7 @@ impl MenuBar {
                 launcher::toggle_hidden_icons(anchor);
                 self.follow_windows_tray(gfx)?;
             }
+            Some(Action::PinnedTray(_)) => {} // Handled by the dock app.
             Some(Action::InputLanguage) => {} // Opened outside the app borrow.
             // Windows' own pages list which apps use each device.
             Some(Action::Microphone) => {
@@ -2892,6 +2971,57 @@ impl MenuBar {
     /// The arrow for the notification area's icons, in the same way.
     pub fn tray_button(&self, x: f32, y: f32) -> Option<RECT> {
         self.button_at(Action::HiddenIcons, x, y)
+    }
+
+    /// Which pinned tray icon sits under `x`, `y` (window pixels), and its
+    /// screen rectangle.
+    pub fn pinned_tray_at(&self, x: f32, y: f32) -> Option<(usize, RECT)> {
+        if y < 0.0 || y >= (self.bounds.bottom - self.bounds.top) as f32 {
+            return None;
+        }
+        self.zones.iter().find_map(|&(left, right, action)| {
+            if let Action::PinnedTray(index) = action
+                && x >= left
+                && x < right
+            {
+                Some((
+                    usize::from(index),
+                    RECT {
+                        left: self.bounds.left + left.round() as i32,
+                        top: self.bounds.top,
+                        right: self.bounds.left + right.round() as i32,
+                        bottom: self.bounds.bottom,
+                    },
+                ))
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Updates the pinned notification-area icons shown beside the tray arrow.
+    pub fn set_pinned_tray(
+        &mut self,
+        gfx: &Gfx,
+        items: Vec<PinnedTrayItem>,
+        poll: bool,
+    ) -> Result<()> {
+        if self.mirror.is_none() && poll != self.pinned_tray_timer {
+            self.pinned_tray_timer = poll;
+            // SAFETY: Timer on our own live window.
+            unsafe {
+                if poll {
+                    SetTimer(Some(self.hwnd), PINNED_TRAY_TIMER, PINNED_TRAY_MS, None);
+                } else {
+                    let _ = KillTimer(Some(self.hwnd), PINNED_TRAY_TIMER);
+                }
+            }
+        }
+        if self.pinned_tray == items {
+            return Ok(());
+        }
+        self.pinned_tray = items;
+        self.refresh(gfx)
     }
 
     fn button_at(&self, wanted: Action, x: f32, y: f32) -> Option<RECT> {
@@ -3055,6 +3185,7 @@ impl MenuBar {
             held: self.held,
             windows_tray: self.windows_tray,
             picture: self.picture.as_ref().map(|(file, _)| file.clone()),
+            pinned_tray: self.pinned_tray.clone(),
         };
         self.apply_look(gfx, look)
     }
@@ -3626,6 +3757,31 @@ impl MenuBar {
             look.held == Some(Action::HiddenIcons) || look.windows_tray,
         );
         items.push((symbol(&[(arrow, 1.0)])?, Action::HiddenIcons));
+        let pinned_side = px(PINNED_TRAY_ICON).round().max(1.0);
+        for (index, pinned) in look
+            .pinned_tray
+            .iter()
+            .take(MAX_PINNED_TRAY)
+            .enumerate()
+            .rev()
+        {
+            let brush = if let Some(image) = &pinned.image {
+                let tinted = look
+                    .widgets
+                    .tray_monochrome
+                    .then(|| monochrome_icon(image, look.light));
+                let surface = gfx.image_surface(tinted.as_ref().unwrap_or(image))?;
+                let brush = c.CreateSurfaceBrushWithSurface(&surface)?;
+                LabelBrush {
+                    brush,
+                    width: pinned_side,
+                    height: pinned_side,
+                }
+            } else {
+                symbol(&[('\u{ECAA}', 0.9)])?
+            };
+            items.push((brush, Action::PinnedTray(index as u8)));
+        }
         if status.buttons.task_view {
             items.push((symbol(&[(glyph::TASK_VIEW, 1.0)])?, Action::TaskView));
         }
@@ -3650,6 +3806,9 @@ impl MenuBar {
                 item.width
             };
             let left = right - slot_width;
+            if matches!(*action, Action::PinnedTray(_)) && left < left_end + px(24.0) {
+                continue;
+            }
             let open = *action == Action::Sound && look.panel == Some(Island::Volume);
             if look.held == Some(*action) || open {
                 // As macOS marks the item whose panel is open.
@@ -7730,6 +7889,27 @@ mod island_tests {
         // Off, it is the taskbar's.
         assert_eq!(tray_arrow(false, false), glyph::HIDDEN_ICONS);
         assert_eq!(tray_arrow(false, true), glyph::HIDDEN_ICONS);
+    }
+
+    #[test]
+    fn monochrome_icon_preserves_alpha_and_contrast_on_both_themes() {
+        let src = muelle_shell::icons::IconImage {
+            width: 3,
+            height: 1,
+            // Transparent, opaque red (BGRA), opaque white (BGRA)
+            bgra: vec![0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 255, 255],
+        };
+        let dark_bar = monochrome_icon(&src, false);
+        assert_eq!(&dark_bar.bgra[0..4], &[0, 0, 0, 0]);
+        assert_eq!(dark_bar.bgra[4], dark_bar.bgra[5]);
+        assert_eq!(dark_bar.bgra[5], dark_bar.bgra[6]);
+        assert_eq!(dark_bar.bgra[7], 255);
+        assert!(dark_bar.bgra[4] > 100 && dark_bar.bgra[4] < dark_bar.bgra[8]);
+        assert_eq!(&dark_bar.bgra[8..12], &[255, 255, 255, 255]);
+
+        let light_bar = monochrome_icon(&src, true);
+        assert_eq!(&light_bar.bgra[0..4], &[0, 0, 0, 0]);
+        assert!(light_bar.bgra[4] < light_bar.bgra[8] && light_bar.bgra[8] < 160);
     }
 }
 

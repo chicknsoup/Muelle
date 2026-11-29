@@ -121,6 +121,101 @@ impl App {
         } else if self.tray_host.is_none() {
             self.tray_host = TrayHost::start();
         }
+        self.sync_pinned_tray();
+    }
+
+    /// Pushes currently-running pinned tray icons to the menu bar.
+    pub(super) fn sync_pinned_tray(&mut self) {
+        let Some(bar) = &mut self.menubar else {
+            return;
+        };
+        let poll = self.tray_host.is_some() && !self.config.pinned_tray_icons.is_empty();
+        let items = match &self.tray_host {
+            Some(host) if !self.config.pinned_tray_icons.is_empty() => {
+                let all = host.icons();
+                self.config
+                    .pinned_tray_icons
+                    .iter()
+                    .filter_map(|id| {
+                        let icon = all.iter().find(|icon| icon.stable_id() == *id)?;
+                        Some(crate::menubar::PinnedTrayItem {
+                            id: id.clone(),
+                            image: icon.image.clone(),
+                        })
+                    })
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
+        if let Err(error) = bar.set_pinned_tray(&self.gfx, items, poll) {
+            muelle_shell::log::line(&format!("pinned tray: {error:#}"));
+        }
+    }
+
+    /// Handles left, double, right, or middle click on a pinned tray icon.
+    pub(super) fn click_pinned_tray(
+        &mut self,
+        index: usize,
+        button: RECT,
+        right: bool,
+        middle: bool,
+    ) {
+        let Some(host) = &self.tray_host else {
+            return;
+        };
+        let all = host.icons();
+        let Some((id, icon)) = self
+            .config
+            .pinned_tray_icons
+            .iter()
+            .filter_map(|id| {
+                let icon = all.iter().find(|icon| icon.stable_id() == *id)?;
+                Some((id.clone(), icon))
+            })
+            .nth(index)
+        else {
+            return;
+        };
+        // Middle-click (or Shift+Right-click) unpins the icon back to the tray popup.
+        // SAFETY: Read-only keyboard state query.
+        let shift = unsafe {
+            windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(i32::from(
+                windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT.0,
+            )) < 0
+        };
+        if middle || (right && shift) {
+            self.config.pinned_tray_icons.retain(|pinned| pinned != &id);
+            super::preferences::save_pinned_tray_icons(&self.config);
+            self.sync_pinned_tray();
+            if let Some(menu) = &mut self.tray_menu
+                && let Some(host) = &self.tray_host
+            {
+                let _ = menu.set_pinned(&self.gfx, host, self.config.pinned_tray_icons.clone());
+            }
+            return;
+        }
+        let now = std::time::Instant::now();
+        let again = !right
+            && self
+                .pinned_tray_lingering
+                .as_ref()
+                .is_some_and(|(prev, until)| prev == &id && now < *until);
+        let click = if right {
+            self.pinned_tray_lingering = None;
+            muelle_shell::tray_host::Click::Right
+        } else if again {
+            self.pinned_tray_lingering = None;
+            muelle_shell::tray_host::Click::Double
+        } else {
+            // SAFETY: Read-only system double-click threshold.
+            let wait = std::time::Duration::from_millis(u64::from(unsafe {
+                windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime()
+            }));
+            self.pinned_tray_lingering = Some((id, now + wait));
+            muelle_shell::tray_host::Click::Left
+        };
+        let anchor = ((button.left + button.right) / 2, button.bottom);
+        let _ = muelle_shell::tray_host::click(icon, click, anchor);
     }
 
     /// The menu bar's arrow, at `button` on screen, was pressed. `false` if
@@ -161,6 +256,7 @@ impl App {
             button,
             monitor.scale,
             host,
+            &self.config.pinned_tray_icons,
         )?);
         if let Some(bar) = &mut self.menubar {
             bar.bar_at(button).set_tray_menu(&self.gfx, true)?;
@@ -213,6 +309,20 @@ impl App {
         match outcome {
             tray_menu::Outcome::Stay => {}
             tray_menu::Outcome::Close => self.close_tray_menu(),
+            tray_menu::Outcome::Pin(id) => {
+                if !self.config.pinned_tray_icons.contains(&id) {
+                    self.config.pinned_tray_icons.push(id);
+                    super::preferences::save_pinned_tray_icons(&self.config);
+                }
+                self.sync_pinned_tray();
+                if let Some(menu) = &mut self.tray_menu
+                    && let Some(host) = &self.tray_host
+                    && let Err(error) =
+                        menu.set_pinned(&self.gfx, host, self.config.pinned_tray_icons.clone())
+                {
+                    muelle_shell::log::line(&format!("bandeja: {error:#}"));
+                }
+            }
             tray_menu::Outcome::Windows(anchor) => {
                 self.close_tray_menu();
                 launcher::toggle_hidden_icons(anchor);

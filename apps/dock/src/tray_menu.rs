@@ -87,14 +87,20 @@ const TEXT: f32 = 13.0;
 const NO_PICTURE: char = '\u{ECAA}';
 /// Windows' "^".
 const ARROW: char = '\u{E70E}';
+/// Pin glyph on the right side of each icon row.
+const PIN: char = '\u{E718}';
+/// Width of the pin button zone on the right edge of an icon row (logical px).
+const PIN_ZONE: f32 = 28.0;
 
 /// What a click on the menu asks of the dock.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Stay,
     Close,
     /// Windows' own hidden icons, hung under this point.
     Windows((i32, i32)),
+    /// Pin this tray icon's stable ID onto the menu bar.
+    Pin(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,6 +138,19 @@ fn spot_at(scale: f32, icons: usize, point: POINT) -> Option<Spot> {
             let top = row_top(spot, icons);
             y >= top && y < top + ROW
         })
+}
+
+/// Whether `point` (in window pixels) lies inside the right-side Pin button zone.
+fn is_pin_hit(scale: f32, point: POINT) -> bool {
+    let x = point.x as f32 / scale - MARGIN;
+    (WIDTH - PADDING - PIN_ZONE..WIDTH - PADDING).contains(&x)
+}
+
+fn overflow_icons(host: &TrayHost, pinned: &[String]) -> Vec<TrayIcon> {
+    host.icons()
+        .into_iter()
+        .filter(|icon| !pinned.iter().any(|id| id == &icon.stable_id()))
+        .collect()
 }
 
 /// The scale to draw at, the window's place, and how many icons fit: under the
@@ -195,6 +214,8 @@ pub struct TrayMenu {
     button: RECT,
     bounds: RECT,
     icons: Vec<TrayIcon>,
+    /// Stable IDs pinned onto the menu bar (hidden from this overflow popup).
+    pinned: Vec<String>,
     /// The host's count when `icons` was read.
     generation: u64,
     look: appearance::Look,
@@ -221,9 +242,11 @@ impl TrayMenu {
         button: RECT,
         scale: f32,
         host: &TrayHost,
+        pinned: &[String],
     ) -> Result<Self> {
         let generation = host.generation();
-        let icons = host.icons();
+        let pinned = pinned.to_vec();
+        let icons = overflow_icons(host, &pinned);
         let sheet = gfx.compositor.CreateContainerVisual()?;
         // SAFETY: Class and window belong to this UI thread; the menu owns the
         // HWND as soon as it exists.
@@ -263,6 +286,7 @@ impl TrayMenu {
             button,
             bounds: RECT::default(),
             icons,
+            pinned,
             generation,
             look: appearance::menu_bar(),
             hover: None,
@@ -389,6 +413,11 @@ impl TrayMenu {
         } else {
             rgba(255, 255, 255, 240)
         };
+        let pin_color = if light {
+            rgba(0, 0, 0, 115)
+        } else {
+            rgba(255, 255, 255, 130)
+        };
         for (index, icon) in self.icons.iter().enumerate() {
             let top = MARGIN + row_top(Spot::Icon(index), icons);
             match &icon.image {
@@ -407,7 +436,8 @@ impl TrayMenu {
                 }
                 None => self.symbol(gfx, &layers, NO_PICTURE, top, ink_color)?,
             }
-            self.text(gfx, &layers, &label(icon), top, ink)?;
+            self.text_with_right(gfx, &layers, &label(icon), top, ink, PIN_ZONE + 4.0)?;
+            self.pin_symbol(gfx, &layers, top, pin_color)?;
         }
         let top = MARGIN + row_top(Spot::Windows, icons);
         retained_rounded_box(
@@ -449,6 +479,28 @@ impl TrayMenu {
         Ok(())
     }
 
+    fn pin_symbol(
+        &self,
+        gfx: &Gfx,
+        layers: &VisualCollection,
+        top: f32,
+        color: Color,
+    ) -> Result<()> {
+        let side = (16.0 * self.scale).round();
+        let brush = gfx.symbol_brush(PIN, side, 11.5 * self.scale, color)?;
+        let cx = MARGIN + WIDTH - PADDING - PIN_ZONE / 2.0;
+        add_visual(
+            &gfx.compositor,
+            layers,
+            &brush.brush.cast()?,
+            (cx * self.scale - side / 2.0).round(),
+            ((top + ROW / 2.0) * self.scale - side / 2.0).round(),
+            brush.width,
+            brush.height,
+        )?;
+        Ok(())
+    }
+
     fn text(
         &self,
         gfx: &Gfx,
@@ -457,7 +509,19 @@ impl TrayMenu {
         top: f32,
         ink: Ink,
     ) -> Result<()> {
-        let width = (WIDTH - PADDING - TEXT_LEFT - 10.0) * self.scale;
+        self.text_with_right(gfx, layers, value, top, ink, 10.0)
+    }
+
+    fn text_with_right(
+        &self,
+        gfx: &Gfx,
+        layers: &VisualCollection,
+        value: &str,
+        top: f32,
+        ink: Ink,
+        right_margin: f32,
+    ) -> Result<()> {
+        let width = (WIDTH - PADDING - TEXT_LEFT - right_margin) * self.scale;
         let label = gfx.text_brush_fitted(value, self.scale, TEXT, false, ink, width)?;
         add_visual(
             &gfx.compositor,
@@ -468,6 +532,19 @@ impl TrayMenu {
             label.width,
             label.height,
         )?;
+        Ok(())
+    }
+
+    /// Refreshes the popup after an icon is pinned or unpinned.
+    pub fn set_pinned(&mut self, gfx: &Gfx, host: &TrayHost, pinned: Vec<String>) -> Result<()> {
+        self.pinned = pinned;
+        self.generation = host.generation();
+        self.icons = overflow_icons(host, &self.pinned);
+        self.pressed = None;
+        self.lingering = None;
+        self.hover = None;
+        self.build(gfx, self.scale)?;
+        self.place();
         Ok(())
     }
 
@@ -590,7 +667,7 @@ impl TrayMenu {
         if changed.is_some() || look != self.look {
             if let Some(host) = changed {
                 self.generation = host.generation();
-                self.icons = host.icons();
+                self.icons = overflow_icons(host, &self.pinned);
                 self.pressed = None;
                 self.lingering = None;
                 self.hover = None;
@@ -622,6 +699,13 @@ impl TrayMenu {
                 if let Some(spot) = spot
                     && pressed == Some((right, spot))
                 {
+                    if !right
+                        && let Spot::Icon(index) = spot
+                        && is_pin_hit(self.scale, point)
+                        && let Some(icon) = self.icons.get(index)
+                    {
+                        return Ok(Outcome::Pin(icon.stable_id()));
+                    }
                     return Ok(self.activate(spot, right));
                 }
             }

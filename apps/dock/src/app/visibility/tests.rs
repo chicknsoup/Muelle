@@ -132,6 +132,7 @@ impl Fixture {
             control_center: None,
             tray_host: None,
             tray_menu: None,
+            pinned_tray_lingering: None,
             calendar: None,
             widgets: None,
             win_d_hook: 0,

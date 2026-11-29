@@ -268,6 +268,7 @@ test("retired Windows status-item overrides expose no controls and create no sav
         texts[language].menuBarIconAnimation,
         texts[language].menuBarCircleMenu,
         texts[language].trayMenu,
+        texts[language].trayIconsMonochrome,
         texts[language].menuBarDynamicArrow, texts[language].networkMenu, texts[language].menuBarCalendar,
         texts[language].controlCenter,
         ...TILE_KEYS.map((key) => texts[language][key])]);

@@ -964,6 +964,17 @@ export function App() {
                         onChange={(trayMenu) => update({ trayMenu })}
                       />
                     </Row>
+                    <SubRow
+                      label={t.trayIconsMonochrome}
+                      hint={t.trayIconsMonochromeHint}
+                      open={config.trayMenu ?? true}
+                    >
+                      <Toggle
+                        label={t.trayIconsMonochrome}
+                        checked={config.trayIconsMonochrome ?? false}
+                        onChange={(trayIconsMonochrome) => update({ trayIconsMonochrome })}
+                      />
+                    </SubRow>
                     <Row label={t.menuBarDynamicArrow} hint={t.menuBarDynamicArrowHint}>
                       <Toggle
                         label={t.menuBarDynamicArrow}

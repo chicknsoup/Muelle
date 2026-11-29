@@ -124,6 +124,19 @@ pub(super) fn save_dock_config(
     Ok(saved)
 }
 
+/// Persists the list of notification-area icons pinned onto the menu bar.
+pub(super) fn save_pinned_tray_icons(config: &Config) {
+    if let Err(error) = muelle_config::update(&muelle_config::default_path(), |saved| {
+        let mut saved = saved.unwrap_or_else(|| config.clone());
+        saved
+            .pinned_tray_icons
+            .clone_from(&config.pinned_tray_icons);
+        Ok(saved)
+    }) {
+        eprintln!("muelle: {error}");
+    }
+}
+
 /// Takes the shortcuts folder out of the dock. Only that preference changes
 /// on disk: Settings owns the others and may have changed them since.
 pub(super) fn forget_shortcuts_folder(config: &Config) -> Result<()> {
@@ -341,6 +354,7 @@ impl App {
             icon_animation: self.config.menu_bar_icon_animation,
             dynamic_arrow: self.config.menu_bar_dynamic_arrow,
             clock_seconds: self.config.menu_bar_clock_seconds,
+            tray_monochrome: self.config.tray_icons_monochrome,
         };
         if !self.config.menu_bar {
             self.drop_control_center();
@@ -388,6 +402,7 @@ impl App {
             }
         }
         self.sync_menu_bar_displays();
+        self.sync_pinned_tray();
         self.apply_edge_settings();
     }
 

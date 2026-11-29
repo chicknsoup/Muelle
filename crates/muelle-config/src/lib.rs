@@ -172,6 +172,10 @@ pub struct Config {
     /// Muelle's tray menu under the arrow. Off, the arrow opens Windows' own
     /// and Muelle does not listen to the notification area.
     pub tray_menu: bool,
+    /// Stable IDs of notification-area icons pinned directly onto the menu bar.
+    pub pinned_tray_icons: Vec<String>,
+    /// Render pinned tray icons on the menu bar in monochrome to match the bar.
+    pub tray_icons_monochrome: bool,
     /// Muelle's calendar under the clock, unless `menu_bar_clock_target`
     /// names something else to open. Off, the clock opens the notification
     /// center.
@@ -722,6 +726,8 @@ impl Default for Config {
             control_center_tiles: ControlTiles::default(),
             network_menu: true,
             tray_menu: true,
+            pinned_tray_icons: Vec::new(),
+            tray_icons_monochrome: false,
             calendar: true,
             calendar_week_start: WeekStart::Auto,
             menu_bar_clock_seconds: false,

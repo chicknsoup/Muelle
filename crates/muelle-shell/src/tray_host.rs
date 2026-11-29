@@ -118,6 +118,18 @@ impl TrayIcon {
         process
     }
 
+    /// Stable identifier across restarts for pinning to the menu bar.
+    #[must_use]
+    pub fn stable_id(&self) -> String {
+        if let Some(guid) = self.guid {
+            return format!("guid:{guid:032x}");
+        }
+        if let Some(path) = tracker::process_image(self.process()) {
+            return format!("exe:{}#{}", path.to_lowercase(), self.uid);
+        }
+        format!("uid:{}", self.uid)
+    }
+
     fn alive(&self) -> bool {
         // SAFETY: Read-only check of a window handle.
         unsafe { IsWindow(Some(HWND(self.window as *mut _))) }.as_bool()

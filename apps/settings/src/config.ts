@@ -182,6 +182,8 @@ export interface Config {
   controlCenterTiles?: ControlTiles;
   networkMenu?: boolean;
   trayMenu?: boolean;
+  pinnedTrayIcons?: string[];
+  trayIconsMonochrome?: boolean;
   calendar?: boolean;
   calendarWeekStart?: WeekStart;
 }
