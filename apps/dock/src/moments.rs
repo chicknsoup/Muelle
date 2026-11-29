@@ -95,7 +95,7 @@ pub struct Memory {
 
 impl Memory {
     fn path() -> Option<PathBuf> {
-        Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Muelle\\moments.json"))
+        Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("SoupDock\\moments.json"))
     }
 
     #[must_use]

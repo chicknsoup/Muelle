@@ -249,7 +249,7 @@ pub fn run(dock: u32) -> Result<()> {
         let window = CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
             search_link::SEARCH_WINDOW_CLASS,
-            w!("Muelle Search"),
+            w!("SoupDock Search"),
             WS_POPUP,
             0,
             0,
@@ -1082,7 +1082,7 @@ fn open_settings(window: HWND) {
     hand_over_foreground();
     let settings = std::env::current_exe()
         .ok()
-        .map(|exe| exe.with_file_name("muelle-settings.exe"))
+        .map(|exe| exe.with_file_name("soupdock-cfg.exe"))
         .filter(|path| path.is_file());
     if let Some(settings) = settings
         && let Err(error) = std::process::Command::new(settings)

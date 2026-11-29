@@ -46,7 +46,7 @@ impl Default for IconCache {
     fn default() -> Self {
         Self::new(
             PathBuf::from(env::var_os("LOCALAPPDATA").unwrap_or_default())
-                .join("Muelle")
+                .join("SoupDock")
                 .join("icons"),
         )
     }

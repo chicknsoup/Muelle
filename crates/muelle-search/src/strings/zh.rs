@@ -37,7 +37,7 @@ pub const STRINGS: Strings = Strings {
     verb: "动词",
     adjective: "形容词",
     adverb: "副词",
-    own_settings: "Muelle 搜索设置",
+    own_settings: "SoupDock 搜索设置",
     own_settings_note: "此搜索窗口的偏好设置",
     pages: [
         "显示",

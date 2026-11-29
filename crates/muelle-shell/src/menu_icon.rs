@@ -93,7 +93,7 @@ pub fn load(path: &Path, side: u32) -> Result<IconImage, Problem> {
 
 fn folder() -> PathBuf {
     PathBuf::from(env::var_os("APPDATA").unwrap_or_default())
-        .join("Muelle")
+        .join("SoupDock")
         .join("menu-icons")
 }
 

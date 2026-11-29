@@ -23,7 +23,7 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 
 /// The dock is installed next to this app.
 fn dock_exe() -> io::Result<PathBuf> {
-    Ok(env::current_exe()?.with_file_name("muelle.exe"))
+    Ok(env::current_exe()?.with_file_name("soupdock.exe"))
 }
 
 #[tauri::command]

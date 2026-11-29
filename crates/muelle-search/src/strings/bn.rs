@@ -37,7 +37,7 @@ pub const STRINGS: Strings = Strings {
     verb: "ক্রিয়া",
     adjective: "বিশেষণ",
     adverb: "ক্রিয়া-বিশেষণ",
-    own_settings: "Muelle অনুসন্ধান সেটিংস",
+    own_settings: "SoupDock অনুসন্ধান সেটিংস",
     own_settings_note: "এই অনুসন্ধান উইন্ডোর পছন্দসমূহ",
     pages: [
         "ডিসপ্লে",

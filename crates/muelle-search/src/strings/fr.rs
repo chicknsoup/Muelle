@@ -37,7 +37,7 @@ pub const STRINGS: Strings = Strings {
     verb: "verbe",
     adjective: "adjectif",
     adverb: "adverbe",
-    own_settings: "Paramètres de recherche de Muelle",
+    own_settings: "Paramètres de recherche de SoupDock",
     own_settings_note: "Préférences de cette fenêtre de recherche",
     pages: [
         "Affichage",

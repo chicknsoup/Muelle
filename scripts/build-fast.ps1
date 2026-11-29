@@ -1,4 +1,4 @@
-# Fast local release build for muelle.exe and muelle-settings.exe -> dist/
+# Fast local release build for soupdock.exe and soupdock-cfg.exe -> dist/
 # Usage: .\scripts\build-fast.ps1 [-DockOnly] [-SettingsOnly]
 param(
     [switch]$DockOnly,
@@ -17,9 +17,9 @@ try {
     New-Item -ItemType Directory -Force $dist -ErrorAction Stop | Out-Null
 
     if (-not $SettingsOnly) {
-        cargo build --profile fast-release -p muelle
-        if ($LASTEXITCODE) { throw 'cargo build muelle failed' }
-        Move-Item (Join-Path $outDir 'muelle.exe') (Join-Path $dist 'muelle.exe') -Force -ErrorAction Stop
+        cargo build --profile fast-release -p muelle --bin soupdock
+        if ($LASTEXITCODE) { throw 'cargo build soupdock failed' }
+        Move-Item (Join-Path $outDir 'soupdock.exe') (Join-Path $dist 'soupdock.exe') -Force -ErrorAction Stop
     }
 
     if (-not $DockOnly) {
@@ -28,7 +28,7 @@ try {
             pnpm.cmd tauri build --no-bundle -- --profile fast-release
             if ($LASTEXITCODE) { throw 'tauri build failed' }
         } finally { Pop-Location }
-        Move-Item (Join-Path $outDir 'muelle-settings.exe') (Join-Path $dist 'muelle-settings.exe') -Force -ErrorAction Stop
+        Move-Item (Join-Path $outDir 'soupdock-cfg.exe') (Join-Path $dist 'soupdock-cfg.exe') -Force -ErrorAction Stop
     }
 
     $sw.Stop()

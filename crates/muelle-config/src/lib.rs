@@ -752,19 +752,26 @@ impl Default for Config {
     }
 }
 
-/// Moves the settings folder from before the app was renamed to Muelle.
+/// Moves the settings folder from before the app was renamed to SoupDock.
 pub fn migrate_legacy_folder() {
     let roaming = PathBuf::from(env::var_os("APPDATA").unwrap_or_default());
-    let (old, new) = (roaming.join("WinDock"), roaming.join("Muelle"));
-    if old.is_dir() && !new.exists() {
-        let _ = fs::rename(old, new);
+    let new = roaming.join("SoupDock");
+    if new.exists() {
+        return;
+    }
+    for legacy in ["Muelle", "WinDock"] {
+        let old = roaming.join(legacy);
+        if old.is_dir() {
+            let _ = fs::rename(old, &new);
+            return;
+        }
     }
 }
 
 #[must_use]
 pub fn default_path() -> PathBuf {
     PathBuf::from(env::var_os("APPDATA").unwrap_or_default())
-        .join("Muelle")
+        .join("SoupDock")
         .join("config.json")
 }
 

@@ -64,7 +64,7 @@ pub(super) fn run_outside(outside: Outside) {
             // The settings app is installed next to the dock.
             let settings = env::current_exe()
                 .ok()
-                .map(|exe| exe.with_file_name("muelle-settings.exe"));
+                .map(|exe| exe.with_file_name("soupdock-cfg.exe"));
             match settings {
                 Some(path) if path.exists() => submit(ShellAction::Open {
                     id: path.to_string_lossy().into_owned(),

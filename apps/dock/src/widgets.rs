@@ -743,7 +743,7 @@ impl WidgetHost {
             CMD_SETTINGS => {
                 self.set_overlay(false);
                 if let Ok(exe) = std::env::current_exe() {
-                    let settings = exe.with_file_name("muelle-settings.exe");
+                    let settings = exe.with_file_name("soupdock-cfg.exe");
                     if settings.is_file() {
                         let _ = std::process::Command::new(settings)
                             .args(["--section", "widgets"])
@@ -1197,7 +1197,7 @@ fn create_widget_window(
         let hwnd = CreateWindowExW(
             WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             class,
-            w!("Muelle Widget"),
+            w!("SoupDock Widget"),
             WS_POPUP,
             bounds.left,
             bounds.top,

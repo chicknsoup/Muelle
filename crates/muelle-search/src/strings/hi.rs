@@ -37,7 +37,7 @@ pub const STRINGS: Strings = Strings {
     verb: "क्रिया",
     adjective: "विशेषण",
     adverb: "क्रिया-विशेषण",
-    own_settings: "Muelle खोज सेटिंग्स",
+    own_settings: "SoupDock खोज सेटिंग्स",
     own_settings_note: "इस खोज विंडो की प्राथमिकताएँ",
     pages: [
         "डिस्प्ले",

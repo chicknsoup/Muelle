@@ -101,7 +101,7 @@ fn default_items() -> Vec<WidgetItem> {
             size: WidgetSize::Medium,
             x: 24,
             y: 564,
-            note: "- [ ] Welcome to Muelle Widgets\n- [ ] Press Alt+W for overlay\n- [ ] Drag to arrange".into(),
+            note: "- [ ] Welcome to SoupDock Widgets\n- [ ] Press Alt+W for overlay\n- [ ] Drag to arrange".into(),
         },
     ]
 }
