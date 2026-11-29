@@ -14,9 +14,18 @@ use windows::{
         },
         Foundation::{E_ACCESSDENIED, E_FAIL, HANDLE, LPARAM, POINT, WPARAM},
         Graphics::Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint},
-        System::Com::{CLSCTX_LOCAL_SERVER, CoCreateInstance, CoTaskMemFree},
+        System::Com::{
+            CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER, CoCreateInstance, CoSetProxyBlanket,
+            CoTaskMemFree, EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE,
+        },
         System::Registry::{
             HKEY_CURRENT_USER, REG_DWORD, RRF_RT_REG_DWORD, RegGetValueW, RegSetKeyValueW,
+        },
+        System::Rpc::{RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE},
+        System::Variant::{VARIANT, VT_I2, VT_I4, VT_UI1, VT_UI2, VT_UI4},
+        System::Wmi::{
+            IWbemClassObject, IWbemLocator, IWbemServices, WBEM_FLAG_FORWARD_ONLY,
+            WBEM_FLAG_RETURN_IMMEDIATELY, WBEM_INFINITE, WbemLocator,
         },
         UI::WindowsAndMessaging::{
             HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
@@ -82,18 +91,33 @@ pub fn network_name() -> Option<String> {
     (!name.trim().is_empty()).then_some(name)
 }
 
-/// The primary monitor's brightness, over DDC/CI. External monitors answer
-/// it when it is enabled in their own menu; built-in laptop panels do not.
+/// The primary monitor's brightness: DDC/CI for external monitors, with WMI
+/// (`WmiMonitorBrightness`) fallback for built-in laptop panels.
 pub struct ScreenBrightness {
-    monitor: HANDLE,
-    low: u32,
-    high: u32,
+    backend: BrightnessBackend,
+}
+
+enum BrightnessBackend {
+    Ddc {
+        monitor: HANDLE,
+        low: u32,
+        high: u32,
+    },
+    Wmi {
+        services: IWbemServices,
+        instance_path: windows::core::BSTR,
+        set_params: IWbemClassObject,
+    },
 }
 
 impl ScreenBrightness {
     /// The primary monitor, if its brightness can be set.
     #[must_use]
     pub fn primary() -> Option<Self> {
+        Self::primary_ddc().or_else(Self::primary_wmi)
+    }
+
+    fn primary_ddc() -> Option<Self> {
         // SAFETY: The origin is on the primary monitor. Every handle obtained
         // is either kept in `Self`, released by `Drop`, or released here.
         unsafe {
@@ -110,7 +134,9 @@ impl ScreenBrightness {
                     && GetMonitorBrightness(monitor, &mut low, &mut current, &mut high) != 0
                     && high > low
                 {
-                    chosen = Some(Self { monitor, low, high });
+                    chosen = Some(Self {
+                        backend: BrightnessBackend::Ddc { monitor, low, high },
+                    });
                 } else {
                     let _ = DestroyPhysicalMonitor(monitor);
                 }
@@ -119,32 +145,174 @@ impl ScreenBrightness {
         }
     }
 
+    fn primary_wmi() -> Option<Self> {
+        use windows::core::BSTR;
+        // SAFETY: COM is initialized on the control-center worker thread; all
+        // WMI COM interfaces are reference-counted and released on drop.
+        unsafe {
+            let locator: IWbemLocator =
+                CoCreateInstance(&WbemLocator, None, CLSCTX_INPROC_SERVER).ok()?;
+            let services = locator
+                .ConnectServer(
+                    &BSTR::from("ROOT\\WMI"),
+                    &BSTR::new(),
+                    &BSTR::new(),
+                    &BSTR::new(),
+                    0,
+                    &BSTR::new(),
+                    None,
+                )
+                .ok()?;
+            let _ = CoSetProxyBlanket(
+                &services,
+                RPC_C_AUTHN_WINNT,
+                RPC_C_AUTHZ_NONE,
+                None,
+                RPC_C_AUTHN_LEVEL_CALL,
+                RPC_C_IMP_LEVEL_IMPERSONATE,
+                None,
+                EOAC_NONE,
+            );
+            let enumerator = services
+                .ExecQuery(
+                    &BSTR::from("WQL"),
+                    &BSTR::from(
+                        "SELECT __RELPATH FROM WmiMonitorBrightnessMethods WHERE Active=TRUE",
+                    ),
+                    WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
+                    None,
+                )
+                .ok()?;
+            let mut objects = [None];
+            let mut returned = 0;
+            enumerator
+                .Next(WBEM_INFINITE, &mut objects, &mut returned)
+                .ok()
+                .ok()?;
+            let obj = objects[0].as_ref()?;
+            let mut path_var = VARIANT::default();
+            obj.Get(w!("__RELPATH"), 0, &mut path_var, None, None)
+                .ok()?;
+            let relpath = path_var.to_string();
+            if relpath.is_empty() {
+                return None;
+            }
+            let instance_path = BSTR::from(relpath);
+
+            let mut methods_class = None;
+            services
+                .GetObject(
+                    &BSTR::from("WmiMonitorBrightnessMethods"),
+                    Default::default(),
+                    None,
+                    Some(&mut methods_class),
+                    None,
+                )
+                .ok()?;
+            let methods_class = methods_class?;
+            let mut set_params = None;
+            methods_class
+                .GetMethod(w!("WmiSetBrightness"), 0, &mut set_params, std::ptr::null_mut())
+                .ok()?;
+            let set_params = set_params?;
+            Some(Self {
+                backend: BrightnessBackend::Wmi {
+                    services,
+                    instance_path,
+                    set_params,
+                },
+            })
+        }
+    }
+
     /// From 0 to 100 within the monitor's own range.
     #[must_use]
     pub fn percent(&self) -> Option<u8> {
-        let (mut low, mut current, mut high) = (0, 0, 0);
-        // SAFETY: Our own live monitor handle and valid outputs.
-        let read = unsafe { GetMonitorBrightness(self.monitor, &mut low, &mut current, &mut high) };
-        (read != 0).then(|| to_percent(current, self.low, self.high))
+        match &self.backend {
+            BrightnessBackend::Ddc { monitor, low, high } => {
+                let (mut cur_low, mut current, mut cur_high) = (0, 0, 0);
+                // SAFETY: Our own live monitor handle and valid outputs.
+                let read = unsafe {
+                    GetMonitorBrightness(*monitor, &mut cur_low, &mut current, &mut cur_high)
+                };
+                (read != 0).then(|| to_percent(current, *low, *high))
+            }
+            BrightnessBackend::Wmi { services, .. } => {
+                use windows::core::BSTR;
+                // SAFETY: Read-only WMI query on our live COM service proxy.
+                unsafe {
+                    let enumerator = services
+                        .ExecQuery(
+                            &BSTR::from("WQL"),
+                            &BSTR::from(
+                                "SELECT CurrentBrightness FROM WmiMonitorBrightness WHERE Active=TRUE",
+                            ),
+                            WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
+                            None,
+                        )
+                        .ok()?;
+                    let mut objects = [None];
+                    let mut returned = 0;
+                    enumerator
+                        .Next(WBEM_INFINITE, &mut objects, &mut returned)
+                        .ok()
+                        .ok()?;
+                    let obj = objects[0].as_ref()?;
+                    let mut value = VARIANT::default();
+                    obj.Get(w!("CurrentBrightness"), 0, &mut value, None, None)
+                        .ok()?;
+                    variant_to_percent(&value)
+                }
+            }
+        }
     }
 
     /// # Errors
     /// If the monitor does not accept the value.
     pub fn set_percent(&self, percent: u8) -> Result<()> {
-        let value = from_percent(percent, self.low, self.high);
-        // SAFETY: Our own live monitor handle.
-        if unsafe { SetMonitorBrightness(self.monitor, value) } == 0 {
-            return Err(Error::from_hresult(E_FAIL));
+        match &self.backend {
+            BrightnessBackend::Ddc { monitor, low, high } => {
+                let value = from_percent(percent, *low, *high);
+                // SAFETY: Our own live monitor handle.
+                if unsafe { SetMonitorBrightness(*monitor, value) } == 0 {
+                    return Err(Error::from_hresult(E_FAIL));
+                }
+                Ok(())
+            }
+            BrightnessBackend::Wmi {
+                services,
+                instance_path,
+                set_params,
+            } => {
+                use windows::core::BSTR;
+                // SAFETY: Calls WmiSetBrightness on our live WMI service proxy.
+                unsafe {
+                    let params = set_params.SpawnInstance(0)?;
+                    // WMI COM expects VT_I4 for uint32 Timeout and VT_UI1 for uint8 Brightness.
+                    params.Put(w!("Timeout"), 0, &VARIANT::from(0i32), 0)?;
+                    params.Put(w!("Brightness"), 0, &VARIANT::from(percent.min(100)), 0)?;
+                    services.ExecMethod(
+                        instance_path,
+                        &BSTR::from("WmiSetBrightness"),
+                        Default::default(),
+                        None,
+                        &params,
+                        None,
+                        None,
+                    )
+                }
+            }
         }
-        Ok(())
     }
 }
 
 impl Drop for ScreenBrightness {
     fn drop(&mut self) {
-        // SAFETY: Releases the handle taken in `primary`, once.
-        unsafe {
-            let _ = DestroyPhysicalMonitor(self.monitor);
+        if let BrightnessBackend::Ddc { monitor, .. } = self.backend {
+            // SAFETY: Releases the handle taken in `primary_ddc`, once.
+            unsafe {
+                let _ = DestroyPhysicalMonitor(monitor);
+            }
         }
     }
 }
@@ -152,6 +320,21 @@ impl Drop for ScreenBrightness {
 fn to_percent(value: u32, low: u32, high: u32) -> u8 {
     let span = high.saturating_sub(low).max(1);
     ((value.clamp(low, high.max(low)) - low) * 100 + span / 2).div_euclid(span) as u8
+}
+
+fn variant_to_percent(value: &VARIANT) -> Option<u8> {
+    // SAFETY: Each arm reads the union field matching the active VARTYPE tag.
+    let raw = unsafe {
+        match value.vt() {
+            VT_UI1 => u32::from(value.Anonymous.Anonymous.Anonymous.bVal),
+            VT_UI2 => u32::from(value.Anonymous.Anonymous.Anonymous.uiVal),
+            VT_UI4 => value.Anonymous.Anonymous.Anonymous.ulVal,
+            VT_I2 => u32::try_from(value.Anonymous.Anonymous.Anonymous.iVal).ok()?,
+            VT_I4 => u32::try_from(value.Anonymous.Anonymous.Anonymous.lVal).ok()?,
+            _ => return None,
+        }
+    };
+    Some(raw.min(100) as u8)
 }
 
 fn from_percent(percent: u8, low: u32, high: u32) -> u32 {
@@ -325,6 +508,23 @@ mod tests {
         set_do_not_disturb(before)?;
         assert_eq!(switched, Some(!before));
         assert_eq!(do_not_disturb(), Some(before));
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "Writes the monitor's current brightness back without changing it"]
+    fn native_brightness_set_current_succeeds() -> Result<()> {
+        // SAFETY: This test thread's own apartment.
+        unsafe {
+            let _ = windows::Win32::System::Com::CoInitializeEx(
+                None,
+                windows::Win32::System::Com::COINIT_MULTITHREADED,
+            );
+        }
+        let screen = ScreenBrightness::primary().ok_or_else(|| Error::from_hresult(E_FAIL))?;
+        let current = screen.percent().ok_or_else(|| Error::from_hresult(E_FAIL))?;
+        screen.set_percent(current)?;
+        assert_eq!(screen.percent(), Some(current));
         Ok(())
     }
 }
