@@ -327,14 +327,14 @@ impl App {
         if !visible.is_empty() {
             self.win_d_batch = visible.clone();
             self.win_d_restore_order.clear();
-            if self.config.genie
-                && animations_enabled()
-                && !self.fullscreen
-                && let Some(screen) = self.stage.as_ref().map(|stage| stage.key.screen)
-            {
+            if self.config.genie && animations_enabled() && !self.fullscreen {
                 let mut rects = Vec::with_capacity(visible.len());
+                let mut targets = Vec::with_capacity(visible.len());
                 for &hwnd in &visible {
                     self.remember_rect(hwnd);
+                    let Some((screen, visual, _)) = self.flight_target(hwnd) else {
+                        continue;
+                    };
                     let last_seen = self.last_rects.get(&hwnd).copied();
                     if let Some((_, frame)) = tracker::rect_before_minimize(hwnd, last_seen) {
                         let clipped = RECT {
@@ -345,16 +345,21 @@ impl App {
                         };
                         if clipped.right > clipped.left && clipped.bottom > clipped.top {
                             rects.push((hwnd, clipped));
+                            targets.push((hwnd, screen, visual));
                         }
                     }
                 }
                 let animated = filter_visible_windows(&rects);
                 let top_hwnd = animated.first().map(|&(h, _)| h);
-                let behind = (!self.config.show_minimized).then_some(self.visual);
                 let seconds = self.config.genie_speed.seconds();
                 // Launch back-to-front so higher Z-order windows fly above lower ones.
                 let mut launched = false;
                 for &(hwnd, frame) in animated.iter().take(MAX_WIN_D_FLIGHTS).rev() {
+                    let Some(&(_, screen, visual)) = targets.iter().find(|&&(h, _, _)| h == hwnd)
+                    else {
+                        continue;
+                    };
+                    let behind = (!self.config.show_minimized).then_some(visual);
                     let aspect = (frame.right - frame.left) as f32
                         / (frame.bottom - frame.top).max(1) as f32;
                     let Some(slot) = self.minimized_slot(hwnd, aspect) else {
@@ -420,20 +425,17 @@ impl App {
         let Some(&top) = batch.first() else {
             return Ok(None);
         };
-        if self.config.genie
-            && animations_enabled()
-            && !self.fullscreen
-            && let Some(screen) = self.stage.as_ref().map(|stage| stage.key.screen)
-        {
-            let behind = (!self.config.show_minimized).then_some(self.visual);
+        if self.config.genie && animations_enabled() && !self.fullscreen {
             let seconds = self.config.genie_speed.seconds();
             let mut launched = 0usize;
             // Launch back-to-front so the top-most window's restore flight renders on top.
             for &hwnd in batch.iter().rev() {
                 if launched < MAX_WIN_D_FLIGHTS
+                    && let Some((screen, visual, _)) = self.flight_target(hwnd)
                     && let Some(pos) = self.snapshots.iter().position(|(owner, _)| *owner == hwnd)
                     && let Some(flight) = self.snapshots.get(pos).and_then(|(_, snapshot)| {
                         let slot = self.minimized_slot(hwnd, snapshot.aspect())?;
+                        let behind = (!self.config.show_minimized).then_some(visual);
                         Flight::restore(
                             &self.gfx,
                             hwnd,
