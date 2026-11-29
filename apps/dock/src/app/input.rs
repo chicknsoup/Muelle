@@ -349,7 +349,29 @@ impl App {
     /// open it, bring its windows to the front, or minimize them if it is the
     /// app in front.
     pub(super) fn click_app(&mut self, id: String) -> Option<Outside> {
-        let windows = self.windows_of(&id);
+        let monitor = self.primary_filter_monitor();
+        self.click_app_on_monitor(id, monitor)
+    }
+
+    pub(super) fn click_app_on_monitor(
+        &mut self,
+        id: String,
+        monitor: Option<windows::Win32::Foundation::RECT>,
+    ) -> Option<Outside> {
+        let on_monitor: Vec<isize> = match monitor {
+            Some(screen) => self
+                .windows
+                .iter()
+                .filter(|w| w.app_id == id && w.monitor == screen)
+                .map(|w| w.hwnd)
+                .collect(),
+            None => Vec::new(),
+        };
+        let windows = if !on_monitor.is_empty() {
+            on_monitor
+        } else {
+            self.windows_of(&id)
+        };
         // As on the Windows taskbar: Shift+click opens another window of the
         // app, Ctrl+Shift+click opens it as administrator.
         // SAFETY: Read-only keyboard state queries.

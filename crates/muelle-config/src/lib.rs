@@ -44,6 +44,20 @@ pub enum ConfigError {
 
 /// User settings. Missing fields use their default values, so adding fields
 /// does not break existing configuration files.
+/// Which displays show the dock on multi-monitor setups.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DockDisplays {
+    /// Single dock on the primary display (or active display when auto-hiding).
+    #[default]
+    Primary,
+    /// Same dock icons mirrored on every display.
+    Duplicate,
+    /// Dock on every display: pinned apps appear everywhere, while running
+    /// indicators and unpinned apps appear only on the display holding their windows.
+    PerMonitor,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 #[serde(rename_all = "camelCase")]
@@ -70,6 +84,8 @@ pub struct Config {
     /// Optional explicit dock thickness in logical pixels; `None` sizes the dock
     /// automatically from `icon_size` and `dock_density`.
     pub dock_size: Option<u32>,
+    /// Multi-monitor dock display mode (primary only, duplicate, or per-monitor).
+    pub dock_displays: DockDisplays,
     /// Uniform icon shape on the dock (`original` keeps each app's native silhouette).
     pub icon_shape: IconShape,
     /// Corner radius percentage (0..=50) when `icon_shape` is `rounded`.
@@ -699,6 +715,7 @@ impl Default for Config {
             icon_background_opacity: 85,
             magnification: true,
             dock_position: DockPosition::Bottom,
+            dock_displays: DockDisplays::Primary,
             dock_density: DockDensity::Normal,
             dock_auto_hide_speed: DockAutoHideSpeed::Normal,
             show_start: true,
@@ -1722,6 +1739,27 @@ mod tests {
         let value = serde_json::to_value(&custom)?;
         assert_eq!(value["startMenu"], true);
         assert_eq!(serde_json::from_value::<Config>(value)?, custom);
+        Ok(())
+    }
+
+    #[test]
+    fn dock_displays_defaults_and_round_trip() -> Result<(), serde_json::Error> {
+        let missing: Config = serde_json::from_str(r#"{}"#)?;
+        assert_eq!(missing.dock_displays, DockDisplays::Primary);
+
+        for (json, expected) in [
+            (r#"{"dockDisplays":"primary"}"#, DockDisplays::Primary),
+            (r#"{"dockDisplays":"duplicate"}"#, DockDisplays::Duplicate),
+            (
+                r#"{"dockDisplays":"per-monitor"}"#,
+                DockDisplays::PerMonitor,
+            ),
+        ] {
+            let parsed: Config = serde_json::from_str(json)?;
+            assert_eq!(parsed.dock_displays, expected);
+            let value = serde_json::to_value(&parsed)?;
+            assert_eq!(serde_json::from_value::<Config>(value)?, parsed);
+        }
         Ok(())
     }
 

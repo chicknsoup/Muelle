@@ -711,11 +711,13 @@ mod attention_tests {
                 hwnd: 7,
                 app_id: "chat".into(),
                 minimized: true,
+                monitor: Default::default(),
             },
             TrackedWindow {
                 hwnd: 8,
                 app_id: "chat".into(),
                 minimized: false,
+                monitor: Default::default(),
             },
         ];
         let mut attention = Attention::default();

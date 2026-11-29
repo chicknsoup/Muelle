@@ -26,9 +26,31 @@ use super::{
 };
 
 impl App {
-    /// List of items: apps, recents, Downloads, and recycle bin, separated into
-    /// sections as in macOS.
+    pub(super) fn primary_filter_monitor(&self) -> Option<RECT> {
+        if self.config.dock_displays != muelle_config::DockDisplays::PerMonitor {
+            return None;
+        }
+        self.dock_monitor().map(|m| m.screen)
+    }
+
+    fn app_has_window_on(&self, app_id: &str, screen: RECT) -> bool {
+        self.windows
+            .iter()
+            .any(|w| w.app_id == app_id && w.monitor == screen)
+    }
+
+    /// List of items for the primary dock.
     pub(super) fn current_entries(&self) -> Vec<Entry> {
+        self.entries_for_monitor(self.primary_filter_monitor())
+    }
+
+    /// List of items for a specific display (when `monitor` is `Some` and
+    /// `dock_displays == PerMonitor`, pinned apps appear on every display while
+    /// running indicators and unpinned apps appear only on displays holding
+    /// their windows).
+    pub(super) fn entries_for_monitor(&self, monitor: Option<RECT>) -> Vec<Entry> {
+        let per_monitor = self.config.dock_displays == muelle_config::DockDisplays::PerMonitor
+            && monitor.is_some();
         let separator = || Entry {
             kind: ItemKind::Separator,
             id: None,
@@ -48,12 +70,31 @@ impl App {
             .roster
             .apps()
             .iter()
-            .map(|app| match self.roster.group(&app.id) {
-                Some(group) => Entry {
-                    members: group.apps.clone(),
-                    ..icon(&app.id, Role::Group, app.running)
+            .filter_map(|app| match self.roster.group(&app.id) {
+                Some(group) => {
+                    let running = match (per_monitor, monitor) {
+                        (true, Some(screen)) => group
+                            .apps
+                            .iter()
+                            .any(|member| self.app_has_window_on(member, screen)),
+                        _ => app.running,
+                    };
+                    Some(Entry {
+                        members: group.apps.clone(),
+                        ..icon(&app.id, Role::Group, running)
+                    })
+                }
+                None => match (per_monitor, monitor) {
+                    (true, Some(screen)) => {
+                        let on_screen = self.app_has_window_on(&app.id, screen);
+                        if self.roster.is_pinned(&app.id) || on_screen {
+                            Some(icon(&app.id, Role::App, on_screen))
+                        } else {
+                            None
+                        }
+                    }
+                    _ => Some(icon(&app.id, Role::App, app.running)),
                 },
-                None => icon(&app.id, Role::App, app.running),
             })
             .collect();
         if self.config.show_start {
@@ -75,6 +116,14 @@ impl App {
             entries.extend(
                 self.minimized
                     .iter()
+                    .filter(|&&hwnd| match (per_monitor, monitor) {
+                        (true, Some(screen)) => self
+                            .windows
+                            .iter()
+                            .find(|w| w.hwnd == hwnd)
+                            .is_none_or(|w| w.monitor == screen),
+                        _ => true,
+                    })
                     .map(|&hwnd| icon(&window_id(hwnd), Role::Window, false)),
             );
         }
@@ -160,7 +209,66 @@ impl App {
             crate::recovery::graphics_error(&error);
             muelle_shell::log::line(&format!("actualización de la barra superior: {error:#}"));
         }
-        self.refresh_dock()
+        self.refresh_dock()?;
+        self.sync_secondary_docks()
+    }
+
+    pub(super) fn sync_secondary_docks(&mut self) -> Result<()> {
+        if self.config.dock_displays == muelle_config::DockDisplays::Primary {
+            self.secondary_docks.clear();
+            return Ok(());
+        }
+        let primary_screen = primary_monitor().map(|m| m.screen);
+        let monitors: Vec<_> = muelle_shell::system::monitor_rects()
+            .into_iter()
+            .filter(|rect| Some(*rect) != primary_screen)
+            .filter_map(|rect| {
+                muelle_shell::system::monitor_at(windows::Win32::Foundation::POINT {
+                    x: rect.left + (rect.right - rect.left) / 2,
+                    y: rect.top + (rect.bottom - rect.top) / 2,
+                })
+            })
+            .collect();
+        // Remove docks whose monitor was disconnected or changed resolution/scale.
+        self.secondary_docks.retain(|dock| {
+            monitors
+                .iter()
+                .any(|m| m.screen == dock.screen && (m.scale - dock.scale).abs() < 0.01)
+        });
+        let edge = self.position();
+        let look = crate::appearance::current();
+        for monitor in &monitors {
+            if !self
+                .secondary_docks
+                .iter()
+                .any(|dock| dock.screen == monitor.screen)
+                && let Ok(dock) =
+                    crate::secondary_dock::SecondaryDock::new(&self.gfx, monitor, edge)
+            {
+                self.secondary_docks.push(dock);
+            }
+        }
+        // Rebuild each secondary dock with its monitor's filtered entries.
+        let mut rebuilds = Vec::with_capacity(self.secondary_docks.len());
+        for dock in &self.secondary_docks {
+            let entries = self.entries_for_monitor(Some(dock.screen));
+            let top_inset = self.menu_bar_inset(dock.screen, edge);
+            rebuilds.push((entries, top_inset));
+        }
+        for (dock, (entries, top_inset)) in self.secondary_docks.iter_mut().zip(rebuilds) {
+            let _ = dock.rebuild(
+                &self.gfx,
+                entries,
+                &self.assets,
+                &self.windows,
+                &self.config,
+                look,
+                edge,
+                top_inset,
+                self.remove_label.as_ref(),
+            );
+        }
+        Ok(())
     }
 
     /// The dock alone, without redrawing the menu bar: moving the dock to

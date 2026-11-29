@@ -29,6 +29,14 @@ macOS-style menu bar, Spotlight-like search, and native desktop widgets.
   background styling in Settings → Dock.
 - Choose the dock's screen edge in Settings → Dock → *Position on screen*:
   left, bottom, or right. Bottom is the default.
+- **Multi-display dock** (Settings → Dock → *Displays*): show the dock on the
+  primary display only, duplicated across all displays, or per display (pinned
+  apps appear on every display while running indicators, unpinned apps, hover
+  previews, and Genie animations follow each display's windows).
+- Optional **floating Start Menu** (Settings → Dock → *Custom Start Menu*):
+  replaces the `Win` key and dock Start button with a glass popup displaying
+  your Windows 11 pinned apps, all installed apps, instant search, and power
+  controls.
 - Launch, pin, reorder, and manage apps, including recent apps and open windows.
 - Group pinned apps into a single dock icon: drop one app onto another, click
   the group to fan its apps out, and drag one out of the fan to take it back.
@@ -73,7 +81,8 @@ macOS-style menu bar, Spotlight-like search, and native desktop widgets.
 - Optional battery levels for compatible connected mice and headsets. Enable
   Settings → Menu bar → *Show accessory battery*; it is off by default.
 - A top menu bar with the app in front, clock (with optional seconds), network,
-  volume (with scroll-wheel adjustment), and battery, the input language,
+  volume (with scroll-wheel adjustment), and battery (with optional percentage
+  inside the battery icon), the input language,
   microphone/camera in use, the hidden tray icons, plus the Search and Task
   View buttons if enabled on the Windows taskbar. The Widgets button is off by
   default and can be enabled in Settings. With more than one display, each

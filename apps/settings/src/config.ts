@@ -5,6 +5,7 @@ export type IslandStyle = "notch" | "bubble";
 export type GenieSpeed = "normal" | "fast" | "faster";
 export type MascotCharacter = "crab" | "cat" | "fox" | "capybara" | "mochi" | "girl";
 export type DockPosition = "left" | "bottom" | "right";
+export type DockDisplays = "primary" | "duplicate" | "per-monitor";
 export type DockDensity = "compact" | "normal" | "spacious";
 export type DockAutoHideSpeed = "smooth" | "normal" | "fast";
 export type IconShape = "original" | "rounded" | "circle";
@@ -119,6 +120,7 @@ export interface Config {
   magnification: boolean;
   magnifiedSize: number;
   dockPosition: DockPosition;
+  dockDisplays?: DockDisplays;
   dockDensity: DockDensity;
   dockAutoHideSpeed: DockAutoHideSpeed;
   showStart: boolean;

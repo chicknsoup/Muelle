@@ -21,10 +21,15 @@ fn should_skip_preview(window_count: usize, is_foreground: bool) -> bool {
     window_count == 1 && is_foreground
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PreviewSource {
+    Primary,
+    Secondary(usize),
+}
+
 impl App {
-    pub(super) fn preview_target(&self) -> Option<(&str, usize)> {
-        if !self.hovering
-            || self.menu_open
+    fn preview_target(&self) -> Option<(&str, usize, PreviewSource)> {
+        if self.menu_open
             || self.weather.popup.is_some()
             || self.press.is_some()
             || self.drag.is_some()
@@ -35,15 +40,35 @@ impl App {
         {
             return None;
         }
-        let index = self.hovered?;
-        let entry = self.entries.get(index)?;
+        let (index, entry, source, filter_monitor) = if self.hovering {
+            let index = self.hovered?;
+            let entry = self.entries.get(index)?;
+            (
+                index,
+                entry,
+                PreviewSource::Primary,
+                self.primary_filter_monitor(),
+            )
+        } else {
+            let (dock_idx, dock) = self
+                .secondary_docks
+                .iter()
+                .enumerate()
+                .find(|(_, d)| d.is_hovering())?;
+            let (index, entry) = dock.hovered_entry()?;
+            let filter = (self.config.dock_displays == muelle_config::DockDisplays::PerMonitor)
+                .then_some(dock.screen);
+            (index, entry, PreviewSource::Secondary(dock_idx), filter)
+        };
         let id = entry.id.as_deref()?;
         let (first, count) = match entry.role {
             Role::App if entry.running => {
                 let mut iter = self
                     .windows
                     .iter()
-                    .filter(|window| window.app_id == id)
+                    .filter(|window| {
+                        window.app_id == id && filter_monitor.is_none_or(|m| window.monitor == m)
+                    })
                     .map(|window| window.hwnd);
                 let first = iter.next()?;
                 let count = if iter.next().is_some() { 2 } else { 1 };
@@ -58,11 +83,11 @@ impl App {
         };
         let is_foreground =
             count == 1 && group_is_foreground(&[first], muelle_shell::tracker::foreground_window());
-        (!should_skip_preview(count, is_foreground)).then_some((id, index))
+        (!should_skip_preview(count, is_foreground)).then_some((id, index, source))
     }
 
     pub(super) fn aim_preview(&mut self) {
-        let target = self.preview_target().map(|(id, _)| id);
+        let target = self.preview_target().map(|(id, _, _)| id);
         if let Some(picker) = &self.preview {
             if target.is_none_or(|id| id == picker.app_id) {
                 if self.preview_candidate.take().is_some() {
@@ -104,6 +129,9 @@ impl App {
         unsafe {
             let _ = KillTimer(Some(self.input), PREVIEW_TIMER);
         }
+        for dock in &mut self.secondary_docks {
+            dock.set_hide_label(false);
+        }
         if self.preview.take().is_some() && self.config.hides_automatically() && !self.hovering {
             unsafe { SetTimer(Some(self.input), HIDE_TIMER, HIDE_DELAY_MS, None) };
         }
@@ -133,30 +161,74 @@ impl App {
         {
             return Ok(());
         }
-        let Some((id, index)) = self.preview_target() else {
+        let Some((id, index, source)) = self.preview_target() else {
             return Ok(());
+        };
+        let expected_hwnd = match source {
+            PreviewSource::Primary => self.input,
+            PreviewSource::Secondary(dock_idx) => match self.secondary_docks.get(dock_idx) {
+                Some(dock) => dock.input_hwnd(),
+                None => return Ok(()),
+            },
         };
         if id != candidate
             || unsafe { windows::Win32::UI::WindowsAndMessaging::WindowFromPoint(point) }
-                != self.input
+                != expected_hwnd
         {
             return Ok(());
         }
-        let Some(stage) = &self.stage else {
-            return Ok(());
+        let (anchor, screen, edge, scale, theme, filter_monitor) = match source {
+            PreviewSource::Primary => {
+                let Some(stage) = &self.stage else {
+                    return Ok(());
+                };
+                let state = magnify(
+                    &stage.layout,
+                    self.cursor,
+                    self.amount.value,
+                    &stage.magnifier,
+                );
+                let rect = &state.rects[index];
+                (
+                    stage.screen_rect(*rect),
+                    stage.key.screen,
+                    stage.frame.edge,
+                    stage.scale,
+                    Theme::new(stage.key.look),
+                    self.primary_filter_monitor(),
+                )
+            }
+            PreviewSource::Secondary(dock_idx) => {
+                let Some(dock) = self.secondary_docks.get(dock_idx) else {
+                    return Ok(());
+                };
+                let Some(anchor) = dock.screen_rect_for(index) else {
+                    return Ok(());
+                };
+                let filter = (self.config.dock_displays == muelle_config::DockDisplays::PerMonitor)
+                    .then_some(dock.screen);
+                (
+                    anchor,
+                    dock.screen,
+                    dock.edge(),
+                    dock.scale,
+                    Theme::new(crate::appearance::current()),
+                    filter,
+                )
+            }
         };
-        let state = magnify(
-            &stage.layout,
-            self.cursor,
-            self.amount.value,
-            &stage.magnifier,
-        );
-        let rect = &state.rects[index];
-        let anchor = stage.screen_rect(*rect);
         let windows = if let Some(hwnd) = window_of(&candidate) {
             vec![hwnd]
         } else {
-            self.preview_order.windows_of(&self.windows, &candidate)
+            let mut list = self.preview_order.windows_of(&self.windows, &candidate);
+            if let Some(m) = filter_monitor {
+                list.retain(|&hwnd| {
+                    self.windows
+                        .iter()
+                        .any(|w| w.hwnd == hwnd && w.monitor == m)
+                });
+            }
+            list
         };
         if windows.is_empty() {
             return Ok(());
@@ -167,12 +239,17 @@ impl App {
             windows,
             &multi_window_view::Anchor {
                 icon: anchor,
-                screen: stage.key.screen,
-                edge: stage.frame.edge,
+                screen,
+                edge,
             },
-            stage.scale,
-            Theme::new(stage.key.look),
+            scale,
+            theme,
         )?);
+        if let PreviewSource::Secondary(dock_idx) = source
+            && let Some(dock) = self.secondary_docks.get_mut(dock_idx)
+        {
+            dock.set_hide_label(true);
+        }
         // The view owns its animation and dismissal timer while it is open.
         self.render()?;
         Ok(())
@@ -199,6 +276,7 @@ mod preview_order_tests {
             hwnd,
             app_id: app.into(),
             minimized,
+            monitor: Default::default(),
         }
     }
 

@@ -6,6 +6,7 @@ import {
   type Appearance,
   type Config,
   type DockPosition,
+  type DockDisplays,
   type DockDensity,
   type DockAutoHideSpeed,
   type DockHidingMode,
@@ -479,6 +480,18 @@ export function App() {
                   ]}
                   onChange={(dockPosition) => update({ dockPosition })}
                 />
+                <Row label={t.dockDisplays} hint={t.dockDisplaysHint}>
+                  <Segmented<DockDisplays>
+                    label={t.dockDisplays}
+                    value={config.dockDisplays ?? "primary"}
+                    options={[
+                      { value: "primary", label: t.dockDisplaysPrimary },
+                      { value: "duplicate", label: t.dockDisplaysDuplicate },
+                      { value: "per-monitor", label: t.dockDisplaysPerMonitor },
+                    ]}
+                    onChange={(dockDisplays) => update({ dockDisplays })}
+                  />
+                </Row>
                 <Row label={t.size}>
                   <Slider
                     label={t.size}

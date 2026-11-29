@@ -110,8 +110,9 @@ pub use events::{
     menu_bar_sync_pinned_tray, menu_bar_tick, menu_bar_tray_tick, menu_bar_volume_flush,
     menu_bar_volume_popup_timeout, multi_window_view_dismiss, multi_window_view_middle_click,
     multi_window_view_press, multi_window_view_release, multi_window_view_scroll,
-    multi_window_view_tick, on_start_menu_message, tray_menu_input, tray_menu_tick,
-    widget_context_menu, widget_dismiss_overlay, widget_move, widget_press, widget_release,
+    multi_window_view_tick, on_secondary_dock_input, on_start_menu_message, tray_menu_input,
+    tray_menu_tick, widget_context_menu, widget_dismiss_overlay, widget_move, widget_press,
+    widget_release,
 };
 pub(crate) use input::primary_button_down;
 pub use lifecycle::{request_quit, run};
@@ -380,18 +381,18 @@ impl BinQueryGate {
 static BIN_QUERY: BinQueryGate = BinQueryGate::new();
 
 #[derive(Clone, PartialEq)]
-struct Entry {
-    kind: ItemKind,
-    id: Option<String>,
-    role: Role,
-    running: bool,
+pub(crate) struct Entry {
+    pub(crate) kind: ItemKind,
+    pub(crate) id: Option<String>,
+    pub(crate) role: Role,
+    pub(crate) running: bool,
     /// A group's apps, in order; empty for anything else. Part of the
     /// scene's key: the group's tile shows them.
-    members: Vec<String>,
+    pub(crate) members: Vec<String>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Role {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Role {
     App,
     /// Pinned apps gathered in one icon; a click unfolds them.
     Group,
@@ -519,9 +520,9 @@ enum MenuTarget {
     Dock,
 }
 
-struct Asset {
-    icon: Option<CompositionSurfaceBrush>,
-    label: Option<LabelBrush>,
+pub(crate) struct Asset {
+    pub(crate) icon: Option<CompositionSurfaceBrush>,
+    pub(crate) label: Option<LabelBrush>,
     /// A group's apps when its tile was drawn; empty for anything else.
     drawn_for: Vec<String>,
 }
@@ -823,6 +824,7 @@ pub(crate) struct App {
     start_menu_catalog: Vec<muelle_shell::apps_catalog::AppCatalogEntry>,
     start_menu_win_pinned: Vec<String>,
     start_menu_catalog_loading: bool,
+    secondary_docks: Vec<crate::secondary_dock::SecondaryDock>,
     widgets: Option<crate::widgets::WidgetHost>,
     win_d_hook: isize,
     win_d_batch: Vec<isize>,

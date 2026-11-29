@@ -36,6 +36,7 @@ mod overlays;
 mod recovery;
 mod scene;
 mod search_worker;
+mod secondary_dock;
 mod shell_work;
 mod start_menu;
 mod strings;

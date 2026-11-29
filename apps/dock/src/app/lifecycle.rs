@@ -287,6 +287,7 @@ pub fn run() -> Result<()> {
             start_menu_catalog: Vec::new(),
             start_menu_win_pinned: Vec::new(),
             start_menu_catalog_loading: false,
+            secondary_docks: Vec::new(),
             widgets: None,
             win_d_hook: 0,
             win_d_batch: Vec::new(),
@@ -586,6 +587,9 @@ impl App {
         let dt = now.duration_since(self.last_frame).as_secs_f32();
         self.amount.step(dt);
         self.slide.step(dt);
+        for dock in &mut self.secondary_docks {
+            dock.tick(dt);
+        }
         self.last_frame = now;
         if self
             .moving_since
@@ -698,5 +702,6 @@ impl App {
             || !self.bounces.is_empty()
             || !self.flights.is_empty()
             || self.moving_since.is_some()
+            || self.secondary_docks.iter().any(|dock| dock.is_animating())
     }
 }

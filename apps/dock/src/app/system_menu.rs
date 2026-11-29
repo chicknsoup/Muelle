@@ -449,6 +449,7 @@ mod tests {
             hwnd,
             app_id: app_id.into(),
             minimized: false,
+            monitor: Default::default(),
         }
     }
 

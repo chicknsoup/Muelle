@@ -42,11 +42,50 @@ use windows::{
 pub(crate) const APPS_FOLDER: &str = "shell:AppsFolder\\";
 const FRAME_HOST_CLASS: &str = "ApplicationFrameWindow";
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TrackedWindow {
     pub hwnd: isize,
     pub app_id: String,
     pub minimized: bool,
+    /// Physical screen bounds of the monitor currently holding this window
+    /// (for minimized windows, resolved from its restored `rcNormalPosition`).
+    pub monitor: RECT,
+}
+
+fn window_monitor(hwnd: HWND, minimized: bool) -> RECT {
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, MonitorFromWindow,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowPlacement, WINDOWPLACEMENT};
+
+    // SAFETY: Read-only Win32 window placement and monitor info queries.
+    unsafe {
+        let monitor = if minimized {
+            let mut wp = WINDOWPLACEMENT {
+                length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+                ..Default::default()
+            };
+            if GetWindowPlacement(hwnd, &mut wp).is_ok()
+                && wp.rcNormalPosition.right > wp.rcNormalPosition.left
+                && wp.rcNormalPosition.bottom > wp.rcNormalPosition.top
+            {
+                MonitorFromRect(&wp.rcNormalPosition, MONITOR_DEFAULTTONEAREST)
+            } else {
+                MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+            }
+        } else {
+            MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+        };
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(monitor, &mut info).as_bool() {
+            info.rcMonitor
+        } else {
+            RECT::default()
+        }
+    }
 }
 
 #[must_use]
@@ -125,10 +164,12 @@ impl WindowTracker {
                         id
                     }
                 };
+                let minimized = unsafe { IsIconic(hwnd).as_bool() };
                 Some(TrackedWindow {
                     hwnd: key,
                     app_id,
-                    minimized: unsafe { IsIconic(hwnd).as_bool() },
+                    minimized,
+                    monitor: window_monitor(hwnd, minimized),
                 })
             })
             .collect();
@@ -1269,6 +1310,7 @@ mod tests {
             hwnd: window.0.0 as isize,
             app_id: id.into(),
             minimized: false,
+            monitor: RECT::default(),
         });
         let foreground = right.0.0 as isize;
         recover_browser_z_order_with(&windows, foreground, || left.0.0 as isize);

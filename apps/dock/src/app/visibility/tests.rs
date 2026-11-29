@@ -138,6 +138,7 @@ impl Fixture {
             start_menu_catalog: Vec::new(),
             start_menu_win_pinned: Vec::new(),
             start_menu_catalog_loading: false,
+            secondary_docks: Vec::new(),
             widgets: None,
             win_d_hook: 0,
             win_d_batch: Vec::new(),

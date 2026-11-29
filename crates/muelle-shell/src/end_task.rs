@@ -425,6 +425,7 @@ mod tests {
             hwnd: peer.windows[0],
             app_id: app.clone(),
             minimized: false,
+            monitor: Default::default(),
         }];
         let prepared =
             PreparedEndTask::capture(&app, &victim.windows, &peers).ok_or("capture failed")?;
@@ -469,6 +470,7 @@ mod tests {
             hwnd: victim.windows[1],
             app_id: "different-app".into(),
             minimized: false,
+            monitor: Default::default(),
         }];
         assert!(PreparedEndTask::capture(&app, &victim.windows[..1], &shared).is_none());
         let stale = PreparedEndTask::capture(&app, &victim.windows, &[]).ok_or("capture failed")?;

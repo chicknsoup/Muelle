@@ -166,12 +166,27 @@ mod win_d_visibility_tests {
 }
 
 impl App {
+    /// Target display screen, dock visual HWND (for Z-order tucking), and optional
+    /// secondary dock index for a window's Genie / switch flight.
+    fn flight_target(&self, hwnd: isize) -> Option<(RECT, HWND, Option<usize>)> {
+        if let Some(window) = self.windows.iter().find(|w| w.hwnd == hwnd)
+            && let Some((idx, dock)) = self
+                .secondary_docks
+                .iter()
+                .enumerate()
+                .find(|(_, d)| d.screen == window.monitor)
+        {
+            return Some((dock.screen, dock.visual_hwnd(), Some(idx)));
+        }
+        let screen = self.stage.as_ref()?.key.screen;
+        Some((screen, self.visual, None))
+    }
+
     /// Screen rectangle, at rest and with the window's aspect ratio, where a
     /// minimized window lives in the dock: its app's icon, or its own
     /// thumbnail slot with "show minimized windows". The genie flies into it
     /// and back out of it.
     pub(super) fn minimized_slot(&self, hwnd: isize, aspect: f32) -> Option<RECT> {
-        let stage = self.stage.as_ref()?;
         let id = if !self.config.show_minimized {
             self.windows
                 .iter()
@@ -181,6 +196,13 @@ impl App {
         } else {
             window_id(hwnd)
         };
+        if let Some((_, _, Some(dock_idx))) = self.flight_target(hwnd)
+            && let Some(dock) = self.secondary_docks.get(dock_idx)
+            && let Some(rect) = dock.minimized_slot(&id, aspect)
+        {
+            return Some(rect);
+        }
+        let stage = self.stage.as_ref()?;
         // An app in a group lives in its group's icon.
         let index = self
             .entries
@@ -497,7 +519,7 @@ impl App {
             return;
         };
         let fg_frame = tracker::visible_rect(foreground).unwrap_or(bg_frame);
-        let Some(screen) = self.stage.as_ref().map(|stage| stage.key.screen) else {
+        let Some((screen, visual, _)) = self.flight_target(bg_hwnd) else {
             return;
         };
         if let Some(flight) = Flight::switch_window(
@@ -508,7 +530,7 @@ impl App {
             FlightPlacement {
                 screen,
                 edge: self.position(),
-                behind: Some(self.visual),
+                behind: Some(visual),
             },
         ) {
             self.flights.push(flight);
@@ -538,7 +560,7 @@ impl App {
         let Some(position) = self.snapshots.iter().position(|(owner, _)| *owner == hwnd) else {
             return false;
         };
-        let Some(screen) = self.stage.as_ref().map(|stage| stage.key.screen) else {
+        let Some((screen, visual, _)) = self.flight_target(hwnd) else {
             return false;
         };
         let flight = self.snapshots.get(position).and_then(|(_, snapshot)| {
@@ -551,7 +573,7 @@ impl App {
                 FlightPlacement {
                     screen,
                     edge: self.position(),
-                    behind: (!self.config.show_minimized).then_some(self.visual),
+                    behind: (!self.config.show_minimized).then_some(visual),
                 },
                 self.config.genie_speed.seconds(),
             )
@@ -572,18 +594,25 @@ impl App {
 
     /// Gives each new minimize flight its slot, now that the dock shows it.
     pub(super) fn aim_flights(&mut self) {
-        let slots: Vec<(usize, Option<RECT>)> = self
+        let slots: Vec<(usize, Option<RECT>, Option<HWND>)> = self
             .flights
             .iter()
             .enumerate()
             .filter(|(_, flight)| flight.needs_aim())
-            .map(|(index, flight)| (index, self.minimized_slot(flight.hwnd, flight.aspect())))
+            .map(|(index, flight)| {
+                let visual = self.flight_target(flight.hwnd).map(|(_, v, _)| v);
+                (
+                    index,
+                    self.minimized_slot(flight.hwnd, flight.aspect()),
+                    visual,
+                )
+            })
             .collect();
-        for (index, slot) in slots {
+        for (index, slot, visual) in slots {
             if let (Some(slot), Some(flight)) = (slot, self.flights.get_mut(index)) {
                 flight.aim(&self.gfx, slot);
                 if !self.config.show_minimized {
-                    flight.tuck_under(self.visual);
+                    flight.tuck_under(visual.unwrap_or(self.visual));
                 }
             }
         }
@@ -603,35 +632,36 @@ impl App {
         for &hwnd in windows {
             self.remember_rect(hwnd);
         }
-        if let Some(screen) = self.stage.as_ref().map(|stage| stage.key.screen) {
-            let behind = (!self.config.show_minimized).then_some(self.visual);
-            for &hwnd in windows {
-                let last_seen = self.last_rects.get(&hwnd).copied();
-                let Some((_, frame)) = tracker::rect_before_minimize(hwnd, last_seen) else {
-                    continue;
-                };
-                let aspect =
-                    (frame.right - frame.left) as f32 / (frame.bottom - frame.top).max(1) as f32;
-                let Some(slot) = self.minimized_slot(hwnd, aspect) else {
-                    continue;
-                };
-                if let Some(flight) = Flight::start_captured(
-                    &self.gfx,
-                    hwnd,
-                    frame,
-                    slot,
-                    FlightPlacement {
-                        screen,
-                        edge: self.position(),
-                        behind,
-                    },
-                    self.config.genie_speed.seconds(),
-                ) {
-                    self.flights.push(flight);
-                    self.last_frame = Instant::now();
-                    let _ = self.render();
-                    return;
-                }
+        for &hwnd in windows {
+            let Some((screen, visual, _)) = self.flight_target(hwnd) else {
+                continue;
+            };
+            let behind = (!self.config.show_minimized).then_some(visual);
+            let last_seen = self.last_rects.get(&hwnd).copied();
+            let Some((_, frame)) = tracker::rect_before_minimize(hwnd, last_seen) else {
+                continue;
+            };
+            let aspect =
+                (frame.right - frame.left) as f32 / (frame.bottom - frame.top).max(1) as f32;
+            let Some(slot) = self.minimized_slot(hwnd, aspect) else {
+                continue;
+            };
+            if let Some(flight) = Flight::start_captured(
+                &self.gfx,
+                hwnd,
+                frame,
+                slot,
+                FlightPlacement {
+                    screen,
+                    edge: self.position(),
+                    behind,
+                },
+                self.config.genie_speed.seconds(),
+            ) {
+                self.flights.push(flight);
+                self.last_frame = Instant::now();
+                let _ = self.render();
+                return;
             }
         }
         // Fallback when the slot is not yet on the dock (e.g. show_minimized).
@@ -653,11 +683,11 @@ impl App {
         if !self.config.genie || !animations_enabled() || !self.flights.is_empty() {
             return;
         }
-        let Some(screen) = self.stage.as_ref().map(|stage| stage.key.screen) else {
-            return;
-        };
-        let behind = (!self.config.show_minimized).then_some(self.visual);
         for &hwnd in windows {
+            let Some((screen, visual, _)) = self.flight_target(hwnd) else {
+                continue;
+            };
+            let behind = (!self.config.show_minimized).then_some(visual);
             let last_seen = self.last_rects.get(&hwnd).copied();
             let Some((from, frame)) = tracker::rect_before_minimize(hwnd, last_seen) else {
                 continue;
@@ -924,6 +954,8 @@ impl App {
 
     /// Refreshes open windows and recomposes the dock if anything changed.
     pub(super) fn sync(&mut self) -> Result<()> {
+        let monitors_before: Vec<(isize, RECT)> =
+            self.windows.iter().map(|w| (w.hwnd, w.monitor)).collect();
         let attention_changed = self.read_windows();
         if self
             .preview
@@ -998,7 +1030,13 @@ impl App {
         let minimized = &self.minimized;
         self.snapshots.retain(|(hwnd, _)| minimized.contains(hwnd));
 
-        if changed || self.minimized != minimized_before {
+        let monitors_changed = self.config.dock_displays == muelle_config::DockDisplays::PerMonitor
+            && (monitors_before.len() != self.windows.len()
+                || monitors_before
+                    .iter()
+                    .zip(&self.windows)
+                    .any(|((h, m), w)| *h != w.hwnd || *m != w.monitor));
+        if changed || self.minimized != minimized_before || monitors_changed {
             self.refresh()?;
         }
         let newly_minimized: Vec<isize> = self

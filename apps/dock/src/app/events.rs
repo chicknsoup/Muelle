@@ -1056,6 +1056,66 @@ impl WinKeyState {
 type CatalogLoadResult = (Vec<apps_catalog::AppCatalogEntry>, Vec<String>);
 static START_MENU_CATALOG_RESULT: Mutex<Option<CatalogLoadResult>> = Mutex::new(None);
 
+pub fn on_secondary_dock_input(hwnd: HWND, msg: u32, l: LPARAM) {
+    use crate::secondary_dock::SecondaryDockEvent;
+    with_app_then("dock secundario", |app| {
+        let was_animating = app.is_animating();
+        let event = app
+            .secondary_docks
+            .iter_mut()
+            .find(|dock| dock.input_hwnd() == hwnd)
+            .and_then(|dock| dock.handle_input(msg, l));
+        if !was_animating && app.is_animating() {
+            app.last_frame = std::time::Instant::now();
+        }
+        if msg == WM_LBUTTONUP {
+            app.close_preview();
+        } else if msg == WM_MOUSEMOVE || msg == WM_MOUSELEAVE {
+            app.aim_preview();
+        }
+        let Some(event) = event else {
+            return Ok(None);
+        };
+        match event {
+            SecondaryDockEvent::Click {
+                role,
+                id,
+                screen,
+                work_area,
+                scale,
+                edge,
+            } => match role {
+                super::Role::Start => {
+                    // SAFETY: Read-only keyboard state query.
+                    let shift = unsafe {
+                        windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(i32::from(
+                            VK_SHIFT.0,
+                        )) < 0
+                    };
+                    if app.config.start_menu && !shift {
+                        app.toggle_start_menu_on(screen, work_area, edge, scale)?;
+                        Ok(None)
+                    } else {
+                        Ok(Some(Outside::OpenStart))
+                    }
+                }
+                super::Role::App => {
+                    let monitor = (app.config.dock_displays
+                        == muelle_config::DockDisplays::PerMonitor)
+                        .then_some(screen);
+                    Ok(app.click_app_on_monitor(id, monitor))
+                }
+                super::Role::Window => {
+                    Ok(super::window_of(&id).and_then(|w| app.activating(vec![w])))
+                }
+                super::Role::Folder | super::Role::Trash => Ok(Some(Outside::Open(id))),
+                super::Role::Shortcuts => app.folder_menu(id),
+                super::Role::Group => Ok(None),
+            },
+        }
+    });
+}
+
 pub fn on_start_menu_message(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) {
     use crate::start_menu::{StartMenu, StartMenuAction};
     enum PendingPopup {
@@ -1152,6 +1212,26 @@ pub fn on_start_menu_message(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) {
 
 impl App {
     pub(super) fn toggle_start_menu(&mut self) -> Result<()> {
+        let Some(stage) = self.stage.as_ref() else {
+            return Ok(());
+        };
+        let screen = stage.key.screen;
+        let work_area = windows::Win32::Foundation::RECT {
+            top: screen.top + stage.key.top_inset,
+            ..screen
+        };
+        let edge = stage.key.edge;
+        let scale = stage.key.scale;
+        self.toggle_start_menu_on(screen, work_area, edge, scale)
+    }
+
+    pub(super) fn toggle_start_menu_on(
+        &mut self,
+        screen: windows::Win32::Foundation::RECT,
+        work_area: windows::Win32::Foundation::RECT,
+        edge: muelle_core::frame::DockEdge,
+        scale: f32,
+    ) -> Result<()> {
         if self.start_menu.is_some() {
             self.start_menu = None;
             return Ok(());
@@ -1201,22 +1281,17 @@ impl App {
                     }
                 });
         }
-        let Some(stage) = self.stage.as_ref() else {
-            return Ok(());
-        };
-        let screen = stage.key.screen;
-        let work_area = windows::Win32::Foundation::RECT {
-            top: screen.top + stage.key.top_inset,
-            ..screen
-        };
-        let scale = stage.key.scale;
+        let look = self
+            .stage
+            .as_ref()
+            .map_or_else(crate::appearance::current, |s| s.key.look);
         let dock_thickness = ((self.config.icon_size as f32 + 28.0) * scale).round() as i32;
         let menu = crate::start_menu::StartMenu::open(
             &self.gfx,
-            stage.key.look,
+            look,
             screen,
             work_area,
-            stage.key.edge,
+            edge,
             dock_thickness,
             scale,
             self.start_menu_catalog.clone(),
