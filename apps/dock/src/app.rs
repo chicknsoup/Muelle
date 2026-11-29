@@ -600,6 +600,7 @@ struct StageKey {
     max_scale: f32,
     indicators: bool,
     weather: bool,
+    uniform_width_lp: Option<u32>,
     entries: Vec<Entry>,
 }
 

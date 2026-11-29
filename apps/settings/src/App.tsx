@@ -492,6 +492,15 @@ export function App() {
                     onChange={(dockDisplays) => update({ dockDisplays })}
                   />
                 </Row>
+                {(config.dockDisplays ?? "primary") === "per-monitor" && (
+                  <Row label={t.dockUniformWidth} hint={t.dockUniformWidthHint}>
+                    <Toggle
+                      label={t.dockUniformWidth}
+                      checked={Boolean(config.dockUniformWidth)}
+                      onChange={(dockUniformWidth) => update({ dockUniformWidth })}
+                    />
+                  </Row>
+                )}
                 <Row label={t.size}>
                   <Slider
                     label={t.size}

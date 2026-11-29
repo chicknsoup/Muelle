@@ -249,6 +249,7 @@ impl App {
             }
         }
         // Rebuild each secondary dock with its monitor's filtered entries.
+        let min_width_lp = self.uniform_dock_width_lp();
         let mut rebuilds = Vec::with_capacity(self.secondary_docks.len());
         let mut missing_assets = false;
         for dock in &self.secondary_docks {
@@ -276,10 +277,42 @@ impl App {
                 look,
                 edge,
                 top_inset,
+                min_width_lp,
                 self.remove_label.as_ref(),
             );
         }
         Ok(())
+    }
+
+    /// Widest logical dock width across all connected displays when
+    /// `dock_displays == PerMonitor` and `dock_uniform_width` is enabled.
+    fn uniform_dock_width_lp(&self) -> Option<f32> {
+        if self.config.dock_displays != muelle_config::DockDisplays::PerMonitor
+            || !self.config.dock_uniform_width
+        {
+            return None;
+        }
+        let (gap, padding) = self.config.dock_density.spacing();
+        let metrics = Metrics {
+            icon: self.config.icon_size as f32,
+            gap,
+            padding,
+            dock_height: self.config.dock_size.map(|size| size as f32),
+            ..Metrics::DEFAULT
+        };
+        let edge = self.position();
+        let primary_screen = self.dock_monitor().map(|m| m.screen);
+        let mut max_width = 0.0_f32;
+        for rect in muelle_shell::system::monitor_rects() {
+            let entries = self.entries_for_monitor(Some(rect));
+            let kinds: Vec<ItemKind> = entries.iter().map(|e| e.kind).collect();
+            let mut dock = layout(&kinds, &metrics);
+            if Some(rect) == primary_screen && self.config.weather {
+                crate::weather::reserve(&mut dock, &metrics, edge);
+            }
+            max_width = max_width.max(dock.width);
+        }
+        (max_width > 0.0).then_some(max_width.round())
     }
 
     /// The dock alone, without redrawing the menu bar: moving the dock to
@@ -290,6 +323,7 @@ impl App {
             .dock_monitor()
             .context("no se pudo consultar el monitor del dock")?;
         let edge = self.position();
+        let uniform_width_lp = self.uniform_dock_width_lp();
         let key = StageKey {
             screen: monitor.screen,
             edge,
@@ -306,6 +340,7 @@ impl App {
             max_scale: self.config.max_scale(),
             indicators: self.config.show_indicators,
             weather: self.config.weather,
+            uniform_width_lp: uniform_width_lp.map(|w| w.round() as u32),
             entries: self.current_entries(),
         };
         if self.stage.as_ref().is_some_and(|stage| stage.key == key) {
@@ -380,6 +415,9 @@ impl App {
             // changing the user's saved icon size.
             metrics = metrics.scaled(available / (dock.width + spread));
             dock = make_layout(&metrics);
+        } else if let Some(min_lp) = uniform_width_lp {
+            let target = (min_lp * scale).min((available - spread).max(dock.width));
+            dock.widen_centered(target);
         }
         dock.width = dock.width.round();
         if !key.weather {

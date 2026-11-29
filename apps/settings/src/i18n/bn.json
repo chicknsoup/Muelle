@@ -59,6 +59,8 @@
   "dockDisplaysPrimary": "শুধু প্রধান",
   "dockDisplaysDuplicate": "সব (একই)",
   "dockDisplaysPerMonitor": "সব (প্রতি ডিসপ্লে)",
+  "dockUniformWidth": "সব ডিসপ্লেতে ডকের প্রস্থ সমান রাখুন",
+  "dockUniformWidthHint": "ছোট ডকগুলোকে সবচেয়ে চওড়া ডিসপ্লের সমান করুন, আইকনগুলো কেন্দ্রে রেখে।",
   "genie": "জিনি ইফেক্ট",
   "genieHint": "বড় করা ও বন্ধ করার Windows অ্যানিমেশন বন্ধ করে।",
   "genieSpeed": "ইফেক্টের গতি",

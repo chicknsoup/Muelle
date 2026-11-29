@@ -264,6 +264,7 @@ impl SecondaryDock {
         look: Look,
         edge: DockEdge,
         top_inset: i32,
+        min_width_lp: Option<f32>,
         remove_label: Option<&LabelBrush>,
     ) -> Result<()> {
         self.edge = edge;
@@ -285,14 +286,26 @@ impl SecondaryDock {
         } else {
             1.0
         };
-        let dock = layout(&kinds, &metrics);
+        let mut dock = layout(&kinds, &metrics);
+        let margin = px(FLOAT_MARGIN);
+        let length_room = if edge.is_vertical() {
+            (screen.bottom - screen.top - top_inset) as f32
+        } else {
+            (screen.right - screen.left) as f32
+        };
+        let available = (length_room - 2.0 * margin).max(1.0);
+        if let Some(min_lp) = min_width_lp {
+            let target = (min_lp * scale).min(available);
+            dock.widen_centered(target);
+        }
+        dock.width = dock.width.round();
+        dock.elastic_width = dock.width;
         let magnifier = Magnifier {
             max_scale,
             range: metrics.icon * RANGE_IN_ICONS,
         };
         let rise = (metrics.icon * (max_scale - 1.0)).max(0.0);
         let side_growth = rise * 1.4;
-        let margin = px(FLOAT_MARGIN);
 
         let (dock_x, dock_y) = match edge {
             DockEdge::Bottom => (

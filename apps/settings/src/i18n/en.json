@@ -59,6 +59,8 @@
   "dockDisplaysPrimary": "Primary only",
   "dockDisplaysDuplicate": "All (duplicate)",
   "dockDisplaysPerMonitor": "All (per display)",
+  "dockUniformWidth": "Match dock width across displays",
+  "dockUniformWidthHint": "Widen narrower docks to match the widest display, with icons centered.",
   "genie": "Genie effect",
   "genieHint": "Disables Windows animations when maximizing and closing.",
   "genieSpeed": "Effect speed",

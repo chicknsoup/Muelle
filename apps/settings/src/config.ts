@@ -121,6 +121,7 @@ export interface Config {
   magnifiedSize: number;
   dockPosition: DockPosition;
   dockDisplays?: DockDisplays;
+  dockUniformWidth?: boolean;
   dockDensity: DockDensity;
   dockAutoHideSpeed: DockAutoHideSpeed;
   showStart: boolean;

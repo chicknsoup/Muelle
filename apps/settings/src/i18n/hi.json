@@ -59,6 +59,8 @@
   "dockDisplaysPrimary": "केवल मुख्य",
   "dockDisplaysDuplicate": "सभी (समान)",
   "dockDisplaysPerMonitor": "सभी (प्रति डिस्प्ले)",
+  "dockUniformWidth": "सभी डिस्प्ले पर डॉक की चौड़ाई समान रखें",
+  "dockUniformWidthHint": "छोटे डॉक को सबसे चौड़े डिस्प्ले के बराबर करें, आइकन केंद्र में रखकर।",
   "genie": "जिन्न प्रभाव",
   "genieHint": "बड़ा करने और बंद करने के Windows एनिमेशन बंद करता है।",
   "genieSpeed": "इफ़ेक्ट की गति",

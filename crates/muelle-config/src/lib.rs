@@ -86,6 +86,9 @@ pub struct Config {
     pub dock_size: Option<u32>,
     /// Multi-monitor dock display mode (primary only, duplicate, or per-monitor).
     pub dock_displays: DockDisplays,
+    /// When `dock_displays` is `PerMonitor`, widen narrower docks to match the
+    /// widest dock across connected displays (with icons centered).
+    pub dock_uniform_width: bool,
     /// Uniform icon shape on the dock (`original` keeps each app's native silhouette).
     pub icon_shape: IconShape,
     /// Corner radius percentage (0..=50) when `icon_shape` is `rounded`.
@@ -716,6 +719,7 @@ impl Default for Config {
             magnification: true,
             dock_position: DockPosition::Bottom,
             dock_displays: DockDisplays::Primary,
+            dock_uniform_width: false,
             dock_density: DockDensity::Normal,
             dock_auto_hide_speed: DockAutoHideSpeed::Normal,
             show_start: true,
@@ -1746,17 +1750,22 @@ mod tests {
     fn dock_displays_defaults_and_round_trip() -> Result<(), serde_json::Error> {
         let missing: Config = serde_json::from_str(r#"{}"#)?;
         assert_eq!(missing.dock_displays, DockDisplays::Primary);
+        assert!(!missing.dock_uniform_width);
 
         for (json, expected) in [
             (r#"{"dockDisplays":"primary"}"#, DockDisplays::Primary),
             (r#"{"dockDisplays":"duplicate"}"#, DockDisplays::Duplicate),
             (
-                r#"{"dockDisplays":"per-monitor"}"#,
+                r#"{"dockDisplays":"per-monitor","dockUniformWidth":true}"#,
                 DockDisplays::PerMonitor,
             ),
         ] {
             let parsed: Config = serde_json::from_str(json)?;
             assert_eq!(parsed.dock_displays, expected);
+            assert_eq!(
+                parsed.dock_uniform_width,
+                expected == DockDisplays::PerMonitor
+            );
             let value = serde_json::to_value(&parsed)?;
             assert_eq!(serde_json::from_value::<Config>(value)?, parsed);
         }

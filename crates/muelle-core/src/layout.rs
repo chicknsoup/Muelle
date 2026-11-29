@@ -67,6 +67,42 @@ pub struct Layout {
     pub slots: Vec<Slot>,
 }
 
+impl Layout {
+    /// Expands the dock to at least `min_width`. Items from the first separator
+    /// onward (Recents, Downloads, Recycle Bin, etc.) stay anchored to the
+    /// right edge, while the leading app icons are centered in the remaining
+    /// space.
+    pub fn widen_centered(&mut self, min_width: f32) {
+        let extra = min_width - self.width;
+        if extra <= 0.0 {
+            return;
+        }
+        let app_shift = (extra * 0.5).round();
+        let right_shift = extra.round();
+        let split = self
+            .slots
+            .iter()
+            .position(|slot| slot.kind == ItemKind::Separator);
+        match split {
+            Some(idx) => {
+                for slot in &mut self.slots[..idx] {
+                    slot.rect.x += app_shift;
+                }
+                for slot in &mut self.slots[idx..] {
+                    slot.rect.x += right_shift;
+                }
+            }
+            None => {
+                for slot in &mut self.slots {
+                    slot.rect.x += app_shift;
+                }
+            }
+        }
+        self.width += right_shift;
+        self.elastic_width += right_shift;
+    }
+}
+
 /// ```
 /// use muelle_core::layout::{ItemKind, Metrics, layout};
 /// let result = layout(&[ItemKind::Icon, ItemKind::Icon], &Metrics::DEFAULT);
@@ -156,6 +192,30 @@ mod tests {
             line.x - (left.x + left.width),
             right.x - (line.x + line.width)
         );
+    }
+
+    #[test]
+    fn widen_centered_keeps_trailing_section_right_aligned_and_centers_apps() {
+        let mut l = layout(
+            &[
+                ItemKind::Icon,
+                ItemKind::Icon,
+                ItemKind::Separator,
+                ItemKind::Icon,
+            ],
+            &M,
+        );
+        let orig_width = l.width;
+        let orig_app0 = l.slots[0].rect.x;
+        let orig_sep = l.slots[2].rect.x;
+        let orig_trailing = l.slots[3].rect.x;
+
+        l.widen_centered(orig_width + 100.0);
+
+        assert_eq!(l.width, orig_width + 100.0);
+        assert_eq!(l.slots[0].rect.x, orig_app0 + 50.0);
+        assert_eq!(l.slots[2].rect.x, orig_sep + 100.0);
+        assert_eq!(l.slots[3].rect.x, orig_trailing + 100.0);
     }
 
     #[test]

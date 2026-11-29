@@ -59,6 +59,8 @@
   "dockDisplaysPrimary": "仅主显示器",
   "dockDisplaysDuplicate": "全部（相同）",
   "dockDisplaysPerMonitor": "全部（按显示器）",
+  "dockUniformWidth": "统一各显示器程序坞宽度",
+  "dockUniformWidthHint": "将较窄的程序坞扩展至与最宽的显示器一致，并居中显示图标。",
   "genie": "神奇效果",
   "genieHint": "停用 Windows 的最大化和关闭动画。",
   "genieSpeed": "动画速度",

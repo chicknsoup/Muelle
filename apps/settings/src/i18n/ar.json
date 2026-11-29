@@ -59,6 +59,8 @@
   "dockDisplaysPrimary": "الرئيسية فقط",
   "dockDisplaysDuplicate": "الكل (مكرر)",
   "dockDisplaysPerMonitor": "الكل (لكل شاشة)",
+  "dockUniformWidth": "توحيد عرض الشريط عبر الشاشات",
+  "dockUniformWidthHint": "توسيع الأشرطة الأضيق لتطابق أعرض شاشة مع توسيط الأيقونات.",
   "genie": "تأثير الجني",
   "genieHint": "يعطّل حركات Windows عند تكبير النوافذ وإغلاقها.",
   "genieSpeed": "سرعة التأثير",

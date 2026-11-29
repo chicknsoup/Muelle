@@ -59,6 +59,8 @@
   "dockDisplaysPrimary": "Solo principal",
   "dockDisplaysDuplicate": "Todas (duplicado)",
   "dockDisplaysPerMonitor": "Todas (por pantalla)",
+  "dockUniformWidth": "Igualar ancho del dock entre pantallas",
+  "dockUniformWidthHint": "Ensancha los docks más cortos al ancho de la pantalla más ancha, con los iconos centrados.",
   "genie": "Efecto genio",
   "genieHint": "Desactiva las animaciones de Windows al maximizar y cerrar.",
   "genieSpeed": "Velocidad del efecto",
