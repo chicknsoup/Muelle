@@ -11,6 +11,7 @@ mod app;
 mod calc;
 mod contents;
 mod dictionary;
+mod everything;
 mod history;
 mod hotkey;
 mod icons;

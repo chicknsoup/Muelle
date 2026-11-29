@@ -333,6 +333,8 @@
   "searchAddFolder": "যোগ করুন…",
   "searchRemove": "সরান",
   "searchHiddenFiles": "লুকানো ফাইল",
+  "searchUseEverything": "Everything অনুসন্ধান ব্যবহার করুন",
+  "searchUseEverythingHint": "পুরো ডিস্কে তাৎক্ষণিক ফাইল ও ফোল্ডার খুঁজতে চলমান Everything (1.4 বা 1.5a) ব্যবহার করুন।",
   "searchRefresh": "ফাইল তালিকা হালনাগাদ",
   "searchMinutes": "প্রতি {minutes} মিনিটে",
   "searchRebuild": "ফাইল সূচি",

@@ -333,6 +333,8 @@
   "searchAddFolder": "إضافة…",
   "searchRemove": "إزالة",
   "searchHiddenFiles": "الملفات المخفية",
+  "searchUseEverything": "استخدام بحث Everything",
+  "searchUseEverythingHint": "الاستعلام من Everything قيد التشغيل (1.4 أو 1.5a) للبحث الفوري عن الملفات والمجلدات عبر القرص بالكامل.",
   "searchRefresh": "تحديث قائمة الملفات",
   "searchMinutes": "كل {minutes} دقيقة",
   "searchRebuild": "فهرس الملفات",

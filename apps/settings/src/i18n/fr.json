@@ -333,6 +333,8 @@
   "searchAddFolder": "Ajouter…",
   "searchRemove": "Retirer",
   "searchHiddenFiles": "Fichiers masqués",
+  "searchUseEverything": "Utiliser la recherche Everything",
+  "searchUseEverythingHint": "Interroge une instance active d'Everything (1.4 ou 1.5a) pour une recherche instantanée de fichiers et dossiers sur tout le disque.",
   "searchRefresh": "Actualiser la liste des fichiers",
   "searchMinutes": "Toutes les {minutes} min",
   "searchRebuild": "Index des fichiers",

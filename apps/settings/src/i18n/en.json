@@ -333,6 +333,8 @@
   "searchAddFolder": "Add…",
   "searchRemove": "Remove",
   "searchHiddenFiles": "Hidden files",
+  "searchUseEverything": "Use Everything search",
+  "searchUseEverythingHint": "Query a running Everything instance (1.4 or 1.5a) for instant whole-disk file and folder search. Falls back to Muelle's own index if Everything is not running.",
   "searchRefresh": "Refresh the file list",
   "searchMinutes": "Every {minutes} min",
   "searchRebuild": "File index",

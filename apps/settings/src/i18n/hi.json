@@ -333,6 +333,8 @@
   "searchAddFolder": "जोड़ें…",
   "searchRemove": "हटाएँ",
   "searchHiddenFiles": "छिपी फ़ाइलें",
+  "searchUseEverything": "Everything खोज का उपयोग करें",
+  "searchUseEverythingHint": "पूरे डिस्क पर फ़ाइलों और फ़ोल्डरों की तुरंत खोज के लिए चल रहे Everything (1.4 या 1.5a) का उपयोग करें।",
   "searchRefresh": "फ़ाइल सूची ताज़ा करें",
   "searchMinutes": "हर {minutes} मिनट",
   "searchRebuild": "फ़ाइल अनुक्रमणिका",

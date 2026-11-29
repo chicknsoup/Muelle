@@ -333,6 +333,8 @@
   "searchAddFolder": "添加…",
   "searchRemove": "移除",
   "searchHiddenFiles": "隐藏文件",
+  "searchUseEverything": "使用 Everything 搜索",
+  "searchUseEverythingHint": "调用正在运行的 Everything（1.4 或 1.5a）即时搜索全盘文件和文件夹；未运行时自动回退到内置索引。",
   "searchRefresh": "刷新文件列表",
   "searchMinutes": "每 {minutes} 分钟",
   "searchRebuild": "文件索引",

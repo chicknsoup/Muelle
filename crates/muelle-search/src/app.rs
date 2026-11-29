@@ -49,6 +49,7 @@ use windows::core::{BOOL, Error, Result, w};
 
 use crate::contents;
 use crate::dictionary::{Definition, Dictionary};
+use crate::everything;
 use crate::history::History;
 use crate::icons::{self, Loaded};
 use crate::index;
@@ -62,6 +63,7 @@ use crate::{hotkey, shell};
 const WM_APP_INDEX: u32 = WM_APP + 2;
 const WM_APP_ICON: u32 = WM_APP + 3;
 const WM_APP_CONTENTS: u32 = WM_APP + 5;
+const WM_APP_EVERYTHING: u32 = WM_APP + 6;
 
 /// The tallest a full definition gets before it scrolls.
 const MAX_PANEL: f32 = 440.0;
@@ -85,8 +87,8 @@ enum IndexUpdate {
 }
 
 /// Builds the index on its own thread each time it is asked to.
-fn spawn_indexer(window: HWND) -> (Sender<(u64, index::Options)>, Receiver<IndexUpdate>) {
-    let (requests, incoming) = channel::<(u64, index::Options)>();
+fn spawn_indexer(window: HWND) -> (Sender<(u64, index::Options, bool)>, Receiver<IndexUpdate>) {
+    let (requests, incoming) = channel::<(u64, index::Options, bool)>();
     let (outgoing, updates) = channel();
     let window = window.0 as isize;
     std::thread::spawn(move || {
@@ -110,7 +112,11 @@ fn spawn_indexer(window: HWND) -> (Sender<(u64, index::Options)>, Receiver<Index
             if let Ok(apps) = index::apps() {
                 publish(IndexUpdate::Apps(apps));
             }
-            let files = index::files(&request.1);
+            let files = if request.2 {
+                Vec::new()
+            } else {
+                index::files(&request.1)
+            };
             if !publish(IndexUpdate::Files(request.0, files)) {
                 break;
             }
@@ -151,7 +157,7 @@ struct App {
 
     apps: Vec<Entry>,
     files: Vec<Entry>,
-    indexer: Sender<(u64, index::Options)>,
+    indexer: Sender<(u64, index::Options, bool)>,
     index_updates: Receiver<IndexUpdate>,
     index_options: index::Options,
     /// Numbers the latest request to rebuild.
@@ -175,6 +181,12 @@ struct App {
     content_query: Option<(Vec<String>, usize)>,
     content_id: u64,
     contents: Contents,
+
+    everything_requests: Sender<everything::Request>,
+    everything_responses: Receiver<everything::Response>,
+    everything_query: Option<String>,
+    everything_id: u64,
+    everything_files: Option<Vec<Entry>>,
 
     /// How much fits on the current screen.
     max_rows: usize,
@@ -290,6 +302,8 @@ fn install(window: HWND, config: Config, config_path: PathBuf) -> Result<()> {
     let (indexer, index_updates) = spawn_indexer(window);
     let (icon_requests, icon_results) = icons::spawn(window, WM_APP_ICON);
     let (content_requests, content_responses) = contents::spawn(window, WM_APP_CONTENTS);
+    let (everything_requests, everything_responses) =
+        everything::spawn(window, WM_APP_EVERYTHING);
     let strings = strings::for_language(config.language);
     let appearance = config.appearance;
     let config = config.search;
@@ -328,6 +342,11 @@ fn install(window: HWND, config: Config, config_path: PathBuf) -> Result<()> {
         content_query: None,
         content_id: 0,
         contents: Contents::Pending,
+        everything_requests,
+        everything_responses,
+        everything_query: None,
+        everything_id: 0,
+        everything_files: None,
         max_rows: MAX_ROWS,
         max_panel: MAX_PANEL,
         hotkey: registered,
@@ -420,6 +439,7 @@ impl App {
         self.strings = strings;
         self.appearance = config.appearance;
         let shortcut_changed = config.search.shortcut() != self.config.shortcut();
+        let everything_changed = config.search.use_everything != self.config.use_everything;
         self.config = config.search;
         if shortcut_changed || self.hotkey.is_none() {
             self.hotkey = hotkey::register(self.window, self.config.shortcut());
@@ -430,7 +450,7 @@ impl App {
             self.apps.extend(index::settings(strings));
         }
         let options = index::Options::new(&self.config);
-        if options != self.index_options {
+        if options != self.index_options || everything_changed {
             self.index_options = options;
             self.rebuild_index(true);
         }
@@ -441,6 +461,8 @@ impl App {
     /// Makes the next search look everything up and lay it out afresh.
     fn forget_lookups(&mut self) {
         self.content_query = None;
+        self.everything_query = None;
+        self.everything_files = None;
         self.defined_word = None;
         self.definition = None;
         self.renderer
@@ -448,9 +470,15 @@ impl App {
     }
 
     fn rebuild_index(&mut self, even_if_busy: bool) {
+        self.rebuild_index_with_fallback(even_if_busy, false);
+    }
+
+    fn rebuild_index_with_fallback(&mut self, even_if_busy: bool, force_files: bool) {
         if even_if_busy || !self.indexing {
             self.index_id += 1;
-            let request = (self.index_id, self.index_options.clone());
+            let skip_files =
+                !force_files && self.config.use_everything && everything::is_available();
+            let request = (self.index_id, self.index_options.clone(), skip_files);
             self.indexing = self.indexer.send(request).is_ok();
         }
     }
@@ -494,6 +522,25 @@ impl App {
         Action::Refresh
     }
 
+    fn receive_everything(&mut self) -> Action {
+        let mut changed = false;
+        while let Ok(response) = self.everything_responses.try_recv() {
+            if response.id == self.everything_id {
+                self.everything_files = response.entries;
+                changed = true;
+            }
+        }
+        if !changed {
+            return Action::None;
+        }
+        // If Everything stopped running while Muelle was open, populate the fallback disk index.
+        if self.everything_files.is_none() && self.files.is_empty() && !self.indexing {
+            self.rebuild_index_with_fallback(false, true);
+        }
+        self.update_results();
+        Action::Refresh
+    }
+
     /// Rebuilds the list after new data arrives, keeping the user's place if
     /// they had moved down it.
     fn update_results(&mut self) {
@@ -522,8 +569,42 @@ impl App {
         let wanted = define || self.config.show_definitions;
         self.look_up(query.word().filter(|_| wanted));
         self.search_contents(query.content_search(self.config.show_contents));
+        let everything_wanted = match query {
+            Query::General(q)
+                if self.config.use_everything
+                    && (self.config.show_files || self.config.show_folders)
+                    && q.chars().count() >= 2 =>
+            {
+                Some(q.to_owned())
+            }
+            _ => None,
+        };
+        self.search_everything(everything_wanted);
         self.compose();
         self.selected = 0;
+    }
+
+    fn search_everything(&mut self, wanted: Option<String>) {
+        if wanted == self.everything_query {
+            return;
+        }
+        let extends = match (&self.everything_query, &wanted) {
+            (Some(old), Some(new)) => new.starts_with(old.as_str()),
+            _ => false,
+        };
+        if !extends || wanted.is_none() {
+            self.everything_files = None;
+        }
+        self.everything_id += 1;
+        if let Some(query) = &wanted {
+            let request = everything::Request {
+                id: self.everything_id,
+                query: query.clone(),
+                options: self.index_options.clone(),
+            };
+            let _ = self.everything_requests.send(request);
+        }
+        self.everything_query = wanted;
     }
 
     fn look_up(&mut self, word: Option<&str>) {
@@ -584,9 +665,13 @@ impl App {
         } else {
             &unused
         };
+        let file_entries: &[Entry] = match &self.everything_files {
+            Some(entries) if self.config.use_everything => entries,
+            _ => &self.files,
+        };
         self.rows = search::search(
             &self.field.text(),
-            self.apps.iter().chain(&self.files),
+            self.apps.iter().chain(file_entries),
             history,
             &self.config,
             &extras,
@@ -1047,6 +1132,7 @@ fn wakes(message: u32) -> bool {
         WM_APP_INDEX
             | WM_APP_ICON
             | WM_APP_CONTENTS
+            | WM_APP_EVERYTHING
             | search_link::RELOAD
             | search_link::SUSPEND_HOTKEY
             | search_link::REBUILD_INDEX
@@ -1091,6 +1177,7 @@ fn handle(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<
         WM_APP_INDEX => with_app(App::receive_index)?,
         WM_APP_ICON => with_app(App::receive_icons)?,
         WM_APP_CONTENTS => with_app(App::receive_contents)?,
+        WM_APP_EVERYTHING => with_app(App::receive_everything)?,
         WM_MOUSEWHEEL => {
             // The high word holds the turn, 120 per notch, positive away.
             let notches = ((wparam.0 >> 16) as i16) as f32 / 120.0;

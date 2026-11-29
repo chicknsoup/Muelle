@@ -52,6 +52,7 @@ export interface SearchConfig {
   folders: string[];
   excludedFolders: string[];
   hiddenFiles: boolean;
+  useEverything?: boolean;
   refreshMinutes: number;
   engine: SearchEngine;
   customSearch: string;

@@ -261,6 +261,8 @@ pub struct SearchConfig {
     pub folders: Vec<String>,
     pub excluded_folders: Vec<String>,
     pub hidden_files: bool,
+    /// Query a running Everything instance (1.4 or 1.5a) for instant whole-disk file/folder search.
+    pub use_everything: bool,
     pub refresh_minutes: u32,
 
     pub engine: SearchEngine,
@@ -298,6 +300,7 @@ impl Default for SearchConfig {
             folders: Vec::new(),
             excluded_folders: Vec::new(),
             hidden_files: false,
+            use_everything: true,
             refresh_minutes: 2,
             engine: SearchEngine::Google,
             custom_search: String::new(),

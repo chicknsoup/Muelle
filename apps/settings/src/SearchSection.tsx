@@ -278,6 +278,13 @@ export function SearchSection({ t, search, onChange, flush }: SearchSectionProps
             </Row>
           </Card>
           <Card title={t.searchGroupFiles}>
+            <Row label={t.searchUseEverything} hint={t.searchUseEverythingHint}>
+              <Toggle
+                label={t.searchUseEverything}
+                checked={search.useEverything ?? true}
+                onChange={(useEverything) => onChange({ useEverything })}
+              />
+            </Row>
             {standard.map(([key, label]) => (
               <Row label={label} key={key}>
                 <Toggle label={label} checked={search.standardFolders[key]}
