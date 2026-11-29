@@ -606,11 +606,10 @@ impl Config {
         self.icon_background_opacity = self
             .icon_background_opacity
             .clamp(ICON_BG_OPACITY_RANGE.0, ICON_BG_OPACITY_RANGE.1);
-        self.icon_background_color = parse_hex_rgb(&self.icon_background_color)
-            .map_or_else(
-                || DEFAULT_ICON_BG_COLOR.to_owned(),
-                |(r, g, b)| format!("#{r:02x}{g:02x}{b:02x}"),
-            );
+        self.icon_background_color = parse_hex_rgb(&self.icon_background_color).map_or_else(
+            || DEFAULT_ICON_BG_COLOR.to_owned(),
+            |(r, g, b)| format!("#{r:02x}{g:02x}{b:02x}"),
+        );
         self.magnified_size = self
             .magnified_size
             .clamp(self.icon_size, MAX_MAGNIFIED_SIZE);
@@ -1675,9 +1674,8 @@ mod tests {
         assert!(!missing.menu_bar_clock_seconds);
         assert!(missing.menu_bar_scroll_volume);
 
-        let custom: Config = serde_json::from_str(
-            r#"{"menuBarClockSeconds":true,"menuBarScrollVolume":false}"#,
-        )?;
+        let custom: Config =
+            serde_json::from_str(r#"{"menuBarClockSeconds":true,"menuBarScrollVolume":false}"#)?;
         assert!(custom.menu_bar_clock_seconds);
         assert!(!custom.menu_bar_scroll_volume);
         let value = serde_json::to_value(&custom)?;
@@ -1688,8 +1686,8 @@ mod tests {
     }
 
     #[test]
-    fn dock_size_and_icon_style_defaults_sanitize_and_round_trip()
-    -> Result<(), serde_json::Error> {
+    fn dock_size_and_icon_style_defaults_sanitize_and_round_trip() -> Result<(), serde_json::Error>
+    {
         let missing: Config = serde_json::from_str(r#"{}"#)?;
         assert_eq!(missing.dock_size, None);
         assert_eq!(missing.icon_shape, IconShape::Original);

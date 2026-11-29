@@ -85,7 +85,8 @@ use windows::{
             CreateWindowExW, DefWindowProcW, DestroyWindow, GetClassNameW, HWND_TOPMOST, IsIconic,
             RegisterClassW, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
             SetWindowPos, ShowWindow, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-            WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+            WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+            WS_POPUP,
         },
     },
     core::{HSTRING, Interface, h, w},
@@ -1708,15 +1709,7 @@ mod tests {
             right: 1920,
             bottom: 1080,
         };
-        let (src, dest) = thumbnail_rects(
-            from,
-            visible,
-            screen,
-            SIZE {
-                cx: 1936,
-                cy: 1068,
-            },
-        );
+        let (src, dest) = thumbnail_rects(from, visible, screen, SIZE { cx: 1936, cy: 1068 });
         assert_eq!(
             src,
             RECT {
@@ -1729,15 +1722,8 @@ mod tests {
         assert_eq!(dest, visible);
 
         // When DWM reports the already-cropped visible surface size.
-        let (src_uwp, dest_uwp) = thumbnail_rects(
-            from,
-            visible,
-            screen,
-            SIZE {
-                cx: 1920,
-                cy: 1052,
-            },
-        );
+        let (src_uwp, dest_uwp) =
+            thumbnail_rects(from, visible, screen, SIZE { cx: 1920, cy: 1052 });
         assert_eq!(
             src_uwp,
             RECT {

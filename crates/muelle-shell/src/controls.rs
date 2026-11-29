@@ -212,7 +212,12 @@ impl ScreenBrightness {
             let methods_class = methods_class?;
             let mut set_params = None;
             methods_class
-                .GetMethod(w!("WmiSetBrightness"), 0, &mut set_params, std::ptr::null_mut())
+                .GetMethod(
+                    w!("WmiSetBrightness"),
+                    0,
+                    &mut set_params,
+                    std::ptr::null_mut(),
+                )
                 .ok()?;
             let set_params = set_params?;
             Some(Self {
@@ -522,7 +527,9 @@ mod tests {
             );
         }
         let screen = ScreenBrightness::primary().ok_or_else(|| Error::from_hresult(E_FAIL))?;
-        let current = screen.percent().ok_or_else(|| Error::from_hresult(E_FAIL))?;
+        let current = screen
+            .percent()
+            .ok_or_else(|| Error::from_hresult(E_FAIL))?;
         screen.set_percent(current)?;
         assert_eq!(screen.percent(), Some(current));
         Ok(())

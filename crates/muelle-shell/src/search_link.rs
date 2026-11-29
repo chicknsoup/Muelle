@@ -103,11 +103,9 @@ pub fn dictionary_folders() -> Vec<PathBuf> {
         .ok()
         .and_then(|exe| exe.parent().map(|folder| folder.join("dictionary")));
     let local = env::var_os("LOCALAPPDATA").map(PathBuf::from);
-    let installed = local
-        .iter()
-        .flat_map(|local| {
-            ["SoupDock", "Muelle", "Spotlight"].map(|name| local.join(name).join("dictionary"))
-        });
+    let installed = local.iter().flat_map(|local| {
+        ["SoupDock", "Muelle", "Spotlight"].map(|name| local.join(name).join("dictionary"))
+    });
     beside.into_iter().chain(installed).collect()
 }
 

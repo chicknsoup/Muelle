@@ -1641,7 +1641,8 @@ fn adaptive_icon_rgb(icon: &IconImage, light: bool) -> Option<(u8, u8, u8)> {
     if count == 0 {
         return None;
     }
-    let mix = |avg: u64, base: f32| ((avg as f32 / count as f32) * 0.55 + base * 0.45).round() as u8;
+    let mix =
+        |avg: u64, base: f32| ((avg as f32 / count as f32) * 0.55 + base * 0.45).round() as u8;
     let base = if light { 245.0 } else { 36.0 };
     Some((mix(r_sum, base), mix(g_sum, base), mix(b_sum, base)))
 }

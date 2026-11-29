@@ -342,8 +342,8 @@ impl App {
                 // Launch back-to-front so higher Z-order windows fly above lower ones.
                 let mut launched = false;
                 for &(hwnd, frame) in animated.iter().take(MAX_WIN_D_FLIGHTS).rev() {
-                    let aspect =
-                        (frame.right - frame.left) as f32 / (frame.bottom - frame.top).max(1) as f32;
+                    let aspect = (frame.right - frame.left) as f32
+                        / (frame.bottom - frame.top).max(1) as f32;
                     let Some(slot) = self.minimized_slot(hwnd, aspect) else {
                         continue;
                     };

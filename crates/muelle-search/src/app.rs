@@ -302,8 +302,7 @@ fn install(window: HWND, config: Config, config_path: PathBuf) -> Result<()> {
     let (indexer, index_updates) = spawn_indexer(window);
     let (icon_requests, icon_results) = icons::spawn(window, WM_APP_ICON);
     let (content_requests, content_responses) = contents::spawn(window, WM_APP_CONTENTS);
-    let (everything_requests, everything_responses) =
-        everything::spawn(window, WM_APP_EVERYTHING);
+    let (everything_requests, everything_responses) = everything::spawn(window, WM_APP_EVERYTHING);
     let strings = strings::for_language(config.language);
     let appearance = config.appearance;
     let config = config.search;

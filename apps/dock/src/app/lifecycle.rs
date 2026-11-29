@@ -52,10 +52,9 @@ use super::{
     APP, APPBAR_CALLBACK, ASSETS_READY, App, BIN_CHANGED, CLOAK_HOOK, CONFIG_CHANGED, DROP_WINDOW,
     FOREGROUND_HOOK, HOVER_OMEGA, LAST_FRONT, LAUNCH_BOUNCE_LIMIT, LOCATION_HOOK, MAIN_WINDOW,
     MAX_SNAPSHOTS, MINIMIZE_HOOK, MOVESIZE_HOOK, Outside, PINS_CHANGED, PREPARE_MINIMIZE,
-    PreviewOrder, SHELL_HOOK,
-    SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED, TASKBAR_DELAY_MS, TASKBAR_MAX_ATTEMPTS,
-    TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN, TASKBAR_TIMER, UPDATE_AFTER_START, UPDATE_EVERY,
-    UPDATE_RETRY, UPDATE_TIMER, WINDOW_CLASS,
+    PreviewOrder, SHELL_HOOK, SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED, TASKBAR_DELAY_MS,
+    TASKBAR_MAX_ATTEMPTS, TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN, TASKBAR_TIMER, UPDATE_AFTER_START,
+    UPDATE_EVERY, UPDATE_RETRY, UPDATE_TIMER, WINDOW_CLASS,
     events::{on_win_event, wndproc},
     feedback::query_bin_in_background,
     millis,
@@ -355,7 +354,12 @@ pub fn run() -> Result<()> {
         ) {
             Ok(host) => {
                 app.widgets = Some(host);
-                SetTimer(Some(input), super::WIDGET_TICK_TIMER, super::WIDGET_TICK_MS, None);
+                SetTimer(
+                    Some(input),
+                    super::WIDGET_TICK_TIMER,
+                    super::WIDGET_TICK_MS,
+                    None,
+                );
             }
             Err(error) => eprintln!("muelle: widgets: {error:#}"),
         }
@@ -607,7 +611,10 @@ impl App {
                         );
                     }
                 }
-                return Ok(order.first().copied().map(|top| Outside::Activate(vec![top])));
+                return Ok(order
+                    .first()
+                    .copied()
+                    .map(|top| Outside::Activate(vec![top])));
             }
             let top = restore.pop();
             return Ok(top.map(|hwnd| Outside::Activate(vec![hwnd])));

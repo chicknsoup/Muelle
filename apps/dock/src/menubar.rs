@@ -2673,11 +2673,8 @@ impl MenuBar {
         // existing timer id replaces it).
         unsafe {
             let now: SYSTEMTIME = GetLocalTime();
-            let delay = clock_tick_delay_ms(
-                now.wSecond,
-                now.wMilliseconds,
-                self.widgets.clock_seconds,
-            );
+            let delay =
+                clock_tick_delay_ms(now.wSecond, now.wMilliseconds, self.widgets.clock_seconds);
             SetTimer(Some(self.hwnd), CLOCK_TIMER, delay, None);
         }
     }
@@ -4940,12 +4937,7 @@ fn clock_tick_delay_ms(seconds: u16, millis: u16, show_seconds: bool) -> u32 {
     }
 }
 
-fn stepped_volume_percent(
-    current: u8,
-    remainder: &mut i32,
-    delta: i16,
-    step: i32,
-) -> Option<u8> {
+fn stepped_volume_percent(current: u8, remainder: &mut i32, delta: i16, step: i32) -> Option<u8> {
     const WHEEL_DELTA: i32 = 120;
     let total = *remainder + i32::from(delta);
     let notches = total / WHEEL_DELTA;

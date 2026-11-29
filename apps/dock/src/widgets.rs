@@ -23,11 +23,12 @@ use windows::{
         Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::{
             Dwm::{DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute},
-            Gdi::{BeginPaint, EndPaint, FillRect, GetStockObject, HBRUSH, BLACK_BRUSH, PAINTSTRUCT},
+            Gdi::{
+                BLACK_BRUSH, BeginPaint, EndPaint, FillRect, GetStockObject, HBRUSH, PAINTSTRUCT,
+            },
         },
         System::{
-            LibraryLoader::GetModuleHandleW,
-            SystemInformation::GetLocalTime,
+            LibraryLoader::GetModuleHandleW, SystemInformation::GetLocalTime,
             WinRT::Composition::ICompositorDesktopInterop,
         },
         UI::{
@@ -38,7 +39,7 @@ use windows::{
             WindowsAndMessaging::{
                 AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
                 DestroyWindow, FindWindowExW, FindWindowW, GWLP_HWNDPARENT, GetCursorPos,
-                HWND_BOTTOM, HWND_TOPMOST, IDC_ARROW, LoadCursorW, LWA_ALPHA, MA_NOACTIVATE,
+                HWND_BOTTOM, HWND_TOPMOST, IDC_ARROW, LWA_ALPHA, LoadCursorW, MA_NOACTIVATE,
                 MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, RegisterClassW, SWP_NOACTIVATE,
                 SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetLayeredWindowAttributes,
                 SetWindowLongPtrW, SetWindowPos, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON,
@@ -174,12 +175,7 @@ impl WidgetHost {
         Ok(host)
     }
 
-    pub fn apply_config(
-        &mut self,
-        gfx: &Gfx,
-        media_msg: u32,
-        config: WidgetsConfig,
-    ) -> Result<()> {
+    pub fn apply_config(&mut self, gfx: &Gfx, media_msg: u32, config: WidgetsConfig) -> Result<()> {
         let prev_enabled = self.config.enabled;
         let prev_hotkey = self.config.overlay_hotkey.clone();
         self.config = config;
@@ -206,8 +202,9 @@ impl WidgetHost {
             right: m.work_right,
             bottom: m.work_bottom,
         });
-        let geometry_changed =
-            (scale - self.scale).abs() > 0.01 || screen != self.screen || work_area != self.work_area;
+        let geometry_changed = (scale - self.scale).abs() > 0.01
+            || screen != self.screen
+            || work_area != self.work_area;
         let look_changed = look != self.look || accent != self.accent;
         self.look = look;
         self.accent = accent;
@@ -497,7 +494,10 @@ impl WidgetHost {
         let Some(drag) = &mut self.drag else {
             return;
         };
-        let Some(idx) = self.windows.iter().position(|w| w.hwnd == hwnd && w.id == drag.widget_id)
+        let Some(idx) = self
+            .windows
+            .iter()
+            .position(|w| w.hwnd == hwnd && w.id == drag.widget_id)
         else {
             return;
         };
@@ -514,10 +514,14 @@ impl WidgetHost {
         drag.moved = true;
         let w = self.windows[idx].bounds.right - self.windows[idx].bounds.left;
         let h = self.windows[idx].bounds.bottom - self.windows[idx].bounds.top;
-        let left = (drag.start_origin.0 + dx)
-            .clamp(self.work_area.left, (self.work_area.right - w).max(self.work_area.left));
-        let top = (drag.start_origin.1 + dy)
-            .clamp(self.work_area.top, (self.work_area.bottom - h).max(self.work_area.top));
+        let left = (drag.start_origin.0 + dx).clamp(
+            self.work_area.left,
+            (self.work_area.right - w).max(self.work_area.left),
+        );
+        let top = (drag.start_origin.1 + dy).clamp(
+            self.work_area.top,
+            (self.work_area.bottom - h).max(self.work_area.top),
+        );
         self.windows[idx].bounds = RECT {
             left,
             top,
@@ -531,15 +535,7 @@ impl WidgetHost {
         };
         // SAFETY: Repositions our own widget window.
         unsafe {
-            let _ = SetWindowPos(
-                hwnd,
-                Some(z),
-                left,
-                top,
-                0,
-                0,
-                SWP_NOSIZE | SWP_NOACTIVATE,
-            );
+            let _ = SetWindowPos(hwnd, Some(z), left, top, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
         }
     }
 
@@ -551,7 +547,10 @@ impl WidgetHost {
         let Some(drag) = self.drag.take() else {
             return Ok(());
         };
-        let Some(idx) = self.windows.iter().position(|w| w.hwnd == hwnd && w.id == drag.widget_id)
+        let Some(idx) = self
+            .windows
+            .iter()
+            .position(|w| w.hwnd == hwnd && w.id == drag.widget_id)
         else {
             return Ok(());
         };
@@ -693,7 +692,12 @@ impl WidgetHost {
                 CMD_LOCK as usize,
                 w!("Lock positions"),
             );
-            let _ = AppendMenuW(menu, MF_STRING, CMD_SETTINGS as usize, w!("Widget settings…"));
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING,
+                CMD_SETTINGS as usize,
+                w!("Widget settings…"),
+            );
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(menu, MF_STRING, CMD_REMOVE as usize, w!("Remove widget"));
             let picked = TrackPopupMenuEx(
@@ -900,7 +904,15 @@ fn draw_clock(p: &WidgetPainter<'_>, size: WidgetSize) -> Result<()> {
     p.text(26.0, 14.0, p.width_lp - 40.0, "CLOCK", 11.0, true, 0.65)?;
     match size {
         WidgetSize::Small => {
-            p.centered_text(p.width_lp / 2.0, 52.0, p.width_lp - 20.0, &hhmm, 40.0, true, 1.0)?;
+            p.centered_text(
+                p.width_lp / 2.0,
+                52.0,
+                p.width_lp - 20.0,
+                &hhmm,
+                40.0,
+                true,
+                1.0,
+            )?;
             p.centered_text(
                 p.width_lp / 2.0,
                 104.0,
@@ -921,7 +933,15 @@ fn draw_clock(p: &WidgetPainter<'_>, size: WidgetSize) -> Result<()> {
             )?;
         }
         WidgetSize::Medium | WidgetSize::Large => {
-            p.text(18.0, 48.0, p.width_lp - 36.0, &format!("{hhmm}{secs}"), 46.0, true, 1.0)?;
+            p.text(
+                18.0,
+                48.0,
+                p.width_lp - 36.0,
+                &format!("{hhmm}{secs}"),
+                46.0,
+                true,
+                1.0,
+            )?;
             p.text(20.0, 112.0, p.width_lp - 40.0, &date_str, 15.0, false, 0.78)?;
             if size == WidgetSize::Large {
                 p.text(
@@ -993,11 +1013,23 @@ fn draw_calendar(p: &WidgetPainter<'_>, size: WidgetSize, month_offset: i32) -> 
     let headers = ["M", "T", "W", "T", "F", "S", "S"];
     let col_w = (p.width_lp - 32.0) / 7.0;
     for (c, h) in headers.iter().enumerate() {
-        p.centered_text(16.0 + (c as f32 + 0.5) * col_w, 40.0, col_w, h, 10.0, true, 0.5)?;
+        p.centered_text(
+            16.0 + (c as f32 + 0.5) * col_w,
+            40.0,
+            col_w,
+            h,
+            10.0,
+            true,
+            0.5,
+        )?;
     }
     let first_wd = weekday_monday_zero(year, month, 1);
     let total_days = days_in_month(year, month);
-    let row_h = if size == WidgetSize::Large { 42.0 } else { 18.0 };
+    let row_h = if size == WidgetSize::Large {
+        42.0
+    } else {
+        18.0
+    };
     let start_y = 58.0;
     let is_current_month = year == i32::from(t.wYear) && month == u32::from(t.wMonth);
     for day in 1..=total_days {
@@ -1011,7 +1043,11 @@ fn draw_calendar(p: &WidgetPainter<'_>, size: WidgetSize, month_offset: i32) -> 
         }
         let is_today = is_current_month && day == u32::from(t.wDay);
         if is_today {
-            let disc = if size == WidgetSize::Large { 26.0 } else { 17.0 };
+            let disc = if size == WidgetSize::Large {
+                26.0
+            } else {
+                17.0
+            };
             p.rounded(cx - disc / 2.0, cy - 1.0, disc, disc, disc / 2.0, p.accent)?;
         }
         p.centered_text(
@@ -1019,7 +1055,11 @@ fn draw_calendar(p: &WidgetPainter<'_>, size: WidgetSize, month_offset: i32) -> 
             cy,
             col_w,
             &day.to_string(),
-            if size == WidgetSize::Large { 13.0 } else { 11.0 },
+            if size == WidgetSize::Large {
+                13.0
+            } else {
+                11.0
+            },
             is_today,
             if is_today { 1.0 } else { 0.85 },
         )?;
@@ -1038,7 +1078,11 @@ fn draw_system(p: &WidgetPainter<'_>, size: WidgetSize, reading: Reading) -> Res
     let bar_w = p.width_lp - 36.0;
     draw_meter(p, 18.0, 46.0, bar_w, "CPU", cpu)?;
     draw_meter(p, 18.0, 92.0, bar_w, "RAM", ram)?;
-    let net_y = if size == WidgetSize::Large { 150.0 } else { 136.0 };
+    let net_y = if size == WidgetSize::Large {
+        150.0
+    } else {
+        136.0
+    };
     p.text(
         18.0,
         net_y,
@@ -1062,7 +1106,15 @@ fn draw_meter(p: &WidgetPainter<'_>, x: f32, y: f32, w: f32, label: &str, pct: u
 
 fn draw_media(p: &WidgetPainter<'_>, size: WidgetSize, track: Option<&media::Track>) -> Result<()> {
     p.rounded(16.0, 16.0, 4.0, 18.0, 2.0, p.accent)?;
-    p.text(26.0, 14.0, p.width_lp - 40.0, "NOW PLAYING", 11.0, true, 0.65)?;
+    p.text(
+        26.0,
+        14.0,
+        p.width_lp - 40.0,
+        "NOW PLAYING",
+        11.0,
+        true,
+        0.65,
+    )?;
 
     let (title, artist, playing) = match track {
         Some(t) => (
@@ -1077,7 +1129,11 @@ fn draw_media(p: &WidgetPainter<'_>, size: WidgetSize, track: Option<&media::Tra
         None => ("Not playing", "Start music in any app", false),
     };
 
-    let art_size = if size == WidgetSize::Small { 40.0 } else { 56.0 };
+    let art_size = if size == WidgetSize::Small {
+        40.0
+    } else {
+        56.0
+    };
     let art_x = 18.0;
     let art_y = 44.0;
     if let Some(art) = track.and_then(|t| t.artwork.as_deref()) {
@@ -1096,7 +1152,15 @@ fn draw_media(p: &WidgetPainter<'_>, size: WidgetSize, track: Option<&media::Tra
         }
     } else {
         p.rounded(art_x, art_y, art_size, art_size, 10.0, p.wash())?;
-        p.centered_text(art_x + art_size / 2.0, art_y + art_size / 2.0 - 11.0, art_size, "♫", 18.0, true, 0.7)?;
+        p.centered_text(
+            art_x + art_size / 2.0,
+            art_y + art_size / 2.0 - 11.0,
+            art_size,
+            "♫",
+            18.0,
+            true,
+            0.7,
+        )?;
     }
 
     let text_x = art_x + art_size + 12.0;
@@ -1123,7 +1187,10 @@ fn draw_notes(p: &WidgetPainter<'_>, _size: WidgetSize, note: &str) -> Result<()
     let mut y = 42.0;
     for line in note.lines().take(max_rows) {
         let trimmed = line.trim();
-        let (display, opacity) = if let Some(rest) = trimmed.strip_prefix("- [x] ").or_else(|| trimmed.strip_prefix("- [X] ")) {
+        let (display, opacity) = if let Some(rest) = trimmed
+            .strip_prefix("- [x] ")
+            .or_else(|| trimmed.strip_prefix("- [X] "))
+        {
             (format!("☑  {rest}"), 0.5)
         } else if let Some(rest) = trimmed.strip_prefix("- [ ] ") {
             (format!("☐  {rest}"), 0.94)
@@ -1177,12 +1244,7 @@ fn find_desktop_owner() -> Option<HWND> {
     }
 }
 
-fn create_widget_window(
-    gfx: &Gfx,
-    id: &str,
-    bounds: RECT,
-    topmost: bool,
-) -> Result<WidgetWindow> {
+fn create_widget_window(gfx: &Gfx, id: &str, bounds: RECT, topmost: bool) -> Result<WidgetWindow> {
     let class = w!("MuelleWidgetWindow");
     // SAFETY: Registers and creates our own top-level desktop widget window on the UI thread.
     let hwnd = unsafe {
@@ -1434,8 +1496,9 @@ fn days_in_month(year: i32, month: u32) -> u32 {
 fn weekday_monday_zero(year: i32, month: u32, day: u32) -> u32 {
     const T: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
     let y = if month < 3 { year - 1 } else { year };
-    let sun_zero = (y + y / 4 - y / 100 + y / 400 + T[(month as usize).saturating_sub(1)] + day as i32)
-        .rem_euclid(7) as u32;
+    let sun_zero =
+        (y + y / 4 - y / 100 + y / 400 + T[(month as usize).saturating_sub(1)] + day as i32)
+            .rem_euclid(7) as u32;
     (sun_zero + 6) % 7
 }
 
