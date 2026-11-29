@@ -68,6 +68,8 @@
   "showMinimizedHint": "ऐप आइकन से अलग थंबनेल।",
   "showOtherWorkspaces": "अन्य कार्यस्थानों की विंडो",
   "showOtherWorkspacesHint": "Windows वर्चुअल डेस्कटॉप और संगत कार्यस्थान शामिल करें।",
+  "windowSwitchAnimation": "विंडो स्विच एनिमेशन",
+  "windowSwitchAnimationHint": "डॉक से किसी खुली विंडो पर स्विच करते समय स्मूद क्रॉस-फेड।",
   "menuBar": "मेन्यू बार",
   "menuBarHint": "समय, बैटरी, त्वरित सेटिंग्स और सूचनाएँ।",
   "menuBarAutoHide": "अपने आप छिपाएँ",

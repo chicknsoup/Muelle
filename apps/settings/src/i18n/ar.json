@@ -68,6 +68,8 @@
   "showMinimizedHint": "صور مصغرة منفصلة عن أيقونات التطبيقات.",
   "showOtherWorkspaces": "نوافذ مساحات العمل الأخرى",
   "showOtherWorkspacesHint": "يشمل أسطح مكتب Windows الافتراضية ومساحات العمل المتوافقة.",
+  "windowSwitchAnimation": "حركة تبديل النوافذ",
+  "windowSwitchAnimationHint": "تلاشي سلس عند التبديل إلى نافذة مفتوحة من الشريط.",
   "menuBar": "شريط القوائم",
   "menuBarHint": "الوقت والبطارية والإعدادات السريعة والإشعارات.",
   "menuBarAutoHide": "إخفاء تلقائي",

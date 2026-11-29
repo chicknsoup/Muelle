@@ -68,6 +68,8 @@
   "showMinimizedHint": "অ্যাপের আইকন থেকে আলাদা থাম্বনেইল।",
   "showOtherWorkspaces": "অন্য কর্মক্ষেত্রের উইন্ডো",
   "showOtherWorkspacesHint": "Windows-এর ভার্চুয়াল ডেস্কটপ ও সামঞ্জস্যপূর্ণ কর্মক্ষেত্র অন্তর্ভুক্ত করে।",
+  "windowSwitchAnimation": "উইন্ডো সুইচ অ্যানিমেশন",
+  "windowSwitchAnimationHint": "ডক থেকে কোনো খোলা উইন্ডোতে যাওয়ার সময় মসৃণ ক্রস-ফেড।",
   "menuBar": "মেনু বার",
   "menuBarHint": "সময়, ব্যাটারি, দ্রুত সেটিংস ও বিজ্ঞপ্তি।",
   "menuBarAutoHide": "স্বয়ংক্রিয়ভাবে লুকান",

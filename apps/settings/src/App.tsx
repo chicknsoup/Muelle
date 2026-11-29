@@ -769,6 +769,13 @@ export function App() {
                 </Row>
               </Card>
               <Card>
+                <Row label={t.windowSwitchAnimation} hint={t.windowSwitchAnimationHint}>
+                  <Toggle
+                    label={t.windowSwitchAnimation}
+                    checked={config.windowSwitchAnimation ?? true}
+                    onChange={(windowSwitchAnimation) => update({ windowSwitchAnimation })}
+                  />
+                </Row>
                 <Row label={t.showOtherWorkspaces} hint={t.showOtherWorkspacesHint}>
                   <Toggle
                     label={t.showOtherWorkspaces}

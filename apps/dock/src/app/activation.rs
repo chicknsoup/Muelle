@@ -152,13 +152,60 @@ impl App {
             // `tick` restores the window when the genie reaches full size.
             return None;
         }
+        let mut any_minimized = false;
         for hwnd in &windows {
             if self.minimized.contains(hwnd) {
+                any_minimized = true;
                 set_window_transitions(*hwnd, true);
                 self.calmed.retain(|calmed| calmed != hwnd);
             }
         }
+        if !any_minimized {
+            self.start_switch_flight(&windows);
+        }
         Some(Outside::Activate(windows))
+    }
+
+    /// Starts an orbital depth-swap overlay before bringing a non-minimized
+    /// window to the front.
+    fn start_switch_flight(&mut self, windows: &[isize]) {
+        if !self.config.window_switch_animation
+            || !animations_enabled()
+            || self.fullscreen
+            || !self.flights.is_empty()
+        {
+            return;
+        }
+        let foreground = tracker::foreground_window();
+        let Some(&bg_hwnd) = windows.iter().find(|&&w| {
+            w != foreground
+                && !unsafe {
+                    windows::Win32::UI::WindowsAndMessaging::IsIconic(HWND(w as *mut _)).as_bool()
+                }
+        }) else {
+            return;
+        };
+        let Some(bg_frame) = tracker::visible_rect(bg_hwnd) else {
+            return;
+        };
+        let fg_frame = tracker::visible_rect(foreground).unwrap_or(bg_frame);
+        let Some(screen) = self.stage.as_ref().map(|stage| stage.key.screen) else {
+            return;
+        };
+        if let Some(flight) = Flight::switch_window(
+            &self.gfx,
+            fg_frame,
+            bg_hwnd,
+            bg_frame,
+            FlightPlacement {
+                screen,
+                edge: self.position(),
+                behind: Some(self.visual),
+            },
+        ) {
+            self.flights.push(flight);
+            self.last_frame = Instant::now();
+        }
     }
 
     /// Flies out of the dock the window that activating `windows` would

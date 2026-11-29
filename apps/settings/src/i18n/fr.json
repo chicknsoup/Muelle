@@ -68,6 +68,8 @@
   "showMinimizedHint": "Des miniatures séparées des icônes des apps.",
   "showOtherWorkspaces": "Fenêtres des autres espaces",
   "showOtherWorkspacesHint": "Inclut les bureaux virtuels Windows et les espaces compatibles.",
+  "windowSwitchAnimation": "Animation de changement de fenêtre",
+  "windowSwitchAnimationHint": "Fondu fluide lors du passage à une fenêtre ouverte depuis le dock.",
   "menuBar": "Barre de menus",
   "menuBarHint": "Heure, batterie, réglages rapides et notifications.",
   "menuBarAutoHide": "Masquer automatiquement",

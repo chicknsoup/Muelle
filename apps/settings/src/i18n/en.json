@@ -68,6 +68,8 @@
   "showMinimizedHint": "Thumbnails separate from app icons.",
   "showOtherWorkspaces": "Windows from other workspaces",
   "showOtherWorkspacesHint": "Includes Windows virtual desktops and compatible workspaces.",
+  "windowSwitchAnimation": "Window switch animation",
+  "windowSwitchAnimationHint": "Smoothly cross-fade when switching to an open window from the dock.",
   "menuBar": "Menu bar",
   "menuBarHint": "Time, battery, quick settings and notifications.",
   "menuBarAutoHide": "Automatically hide",

@@ -108,6 +108,7 @@ export interface Config {
   pinExplorer: boolean;
   genie: boolean;
   genieSpeed: GenieSpeed;
+  windowSwitchAnimation?: boolean;
   showMinimized: boolean;
   showOtherWorkspaces: boolean;
   jumpLists: boolean;

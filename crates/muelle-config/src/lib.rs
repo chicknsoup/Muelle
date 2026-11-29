@@ -98,6 +98,8 @@ pub struct Config {
     pub genie: bool,
     /// How long the genie takes (issue #27). `Normal` is the original speed.
     pub genie_speed: GenieSpeed,
+    /// Cross-fade overlay when switching to a non-minimized window from the dock.
+    pub window_switch_animation: bool,
     /// Minimized windows get a live thumbnail in the right section of the
     /// dock. Off by default: they go into their app's icon instead.
     pub show_minimized: bool,
@@ -689,6 +691,7 @@ impl Default for Config {
             magnified_size: 77,
             genie: true,
             genie_speed: GenieSpeed::Fast,
+            window_switch_animation: true,
             show_minimized: false,
             show_other_workspaces: false,
             jump_lists: true,

@@ -90,7 +90,7 @@ use windows::{
     },
     core::{HSTRING, Interface, h, w},
 };
-use windows_numerics::{Matrix3x2, Matrix4x4, Vector2};
+use windows_numerics::{Matrix3x2, Matrix4x4, Vector2, Vector3};
 
 use crate::gfx::Gfx;
 
@@ -126,6 +126,10 @@ const SETTLE_EXPLORER: Duration = Duration::from_millis(280);
 /// Brief cross-fade out of the restore overlay so any subtle active/Mica tint
 /// difference blends smoothly instead of snapping.
 const RESTORE_FADE: Duration = Duration::from_millis(80);
+/// Orbital window-switch animation: 200 ms split arc + Z-order swap + 200 ms return arc (400 ms total).
+const SWITCH_HALF: Duration = Duration::from_millis(200);
+/// Short tail fade after the target window lands at 1:1.
+const SWITCH_FADE: Duration = Duration::from_millis(50);
 /// Upper bound on waiting for the restored window to leave the iconic state.
 const SETTLE_MAX: Duration = Duration::from_millis(550);
 /// Abandon a stalled screen copy instead of keeping its overlay and frame loop alive.
@@ -338,6 +342,18 @@ enum Phase {
     Settling {
         started: Instant,
         unminimized_at: Option<Instant>,
+        fade_started: Option<(Instant, Duration)>,
+    },
+    /// Two-phase orbital swap when switching between non-minimized windows:
+    /// foreground arcs left/back while background arcs right/forward, swapping
+    /// Z-order at the midpoint.
+    Swapping {
+        started: Instant,
+        swapped: bool,
+        fg: SpriteVisual,
+        bg: Option<SpriteVisual>,
+        fg_origin: Vector3,
+        bg_origin: Option<Vector3>,
         fade_started: Option<Instant>,
     },
 }
@@ -662,6 +678,85 @@ fn fade_out(gfx: &Gfx, root: &ContainerVisual, duration: Duration) -> Result<()>
     animation.InsertKeyFrame(1.0, 0.0)?;
     root.StartAnimation(h!("Opacity"), &animation)?;
     Ok(())
+}
+
+/// Animates `visual`'s Offset, Scale and Opacity over `duration` with a cubic bezier curve.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "One visual transition is its start/end offset, scale, opacity, timing and easing"
+)]
+fn animate_swap_visual(
+    gfx: &Gfx,
+    visual: &SpriteVisual,
+    from_offset: Option<Vector3>,
+    to_offset: Vector3,
+    from_scale: Option<f32>,
+    to_scale: f32,
+    from_opacity: Option<f32>,
+    to_opacity: f32,
+    duration: Duration,
+    bezier: (Vector2, Vector2),
+) -> Result<()> {
+    let c = &gfx.compositor;
+    let easing = c.CreateCubicBezierEasingFunction(bezier.0, bezier.1)?;
+    let span = TimeSpan {
+        Duration: (duration.as_secs_f64() * 1e7) as i64,
+    };
+
+    let offset = c.CreateVector3KeyFrameAnimation()?;
+    offset.SetDuration(span)?;
+    if let Some(from) = from_offset {
+        offset.InsertKeyFrame(0.0, from)?;
+    } else {
+        offset.InsertExpressionKeyFrame(0.0, h!("this.StartingValue"))?;
+    }
+    offset.InsertKeyFrameWithEasingFunction(1.0, to_offset, &easing)?;
+    visual.StartAnimation(h!("Offset"), &offset)?;
+
+    let scale = c.CreateVector3KeyFrameAnimation()?;
+    scale.SetDuration(span)?;
+    if let Some(from) = from_scale {
+        scale.InsertKeyFrame(0.0, Vector3::new(from, from, 1.0))?;
+    } else {
+        scale.InsertExpressionKeyFrame(0.0, h!("this.StartingValue"))?;
+    }
+    scale.InsertKeyFrameWithEasingFunction(1.0, Vector3::new(to_scale, to_scale, 1.0), &easing)?;
+    visual.StartAnimation(h!("Scale"), &scale)?;
+
+    let opacity = c.CreateScalarKeyFrameAnimation()?;
+    opacity.SetDuration(span)?;
+    if let Some(from) = from_opacity {
+        opacity.InsertKeyFrame(0.0, from)?;
+    } else {
+        opacity.InsertExpressionKeyFrame(0.0, h!("this.StartingValue"))?;
+    }
+    opacity.InsertKeyFrameWithEasingFunction(1.0, to_opacity, &easing)?;
+    visual.StartAnimation(h!("Opacity"), &opacity)?;
+    Ok(())
+}
+
+fn make_window_sprite(
+    gfx: &Gfx,
+    image: &IconImage,
+    visible: RECT,
+    screen: RECT,
+) -> Result<(SpriteVisual, Vector3)> {
+    let surface = gfx.image_surface(image)?;
+    let brush = gfx.compositor.CreateSurfaceBrushWithSurface(&surface)?;
+    brush.SetStretch(CompositionStretch::Fill)?;
+    let visual = gfx.compositor.CreateSpriteVisual()?;
+    let width = (visible.right - visible.left) as f32;
+    let height = (visible.bottom - visible.top) as f32;
+    let origin = Vector3::new(
+        (visible.left - screen.left) as f32,
+        (visible.top - screen.top) as f32,
+        0.0,
+    );
+    visual.SetOffset(origin)?;
+    visual.SetSize(Vector2::new(width, height))?;
+    visual.SetCenterPoint(Vector3::new(width / 2.0, height / 2.0, 0.0))?;
+    visual.SetBrush(&brush)?;
+    Ok((visual, origin))
 }
 
 /// Nothing is drawn below the slot: strips vanish as they enter it.
@@ -1044,6 +1139,144 @@ impl Flight {
         Some(flight)
     }
 
+    /// Orbital depth-swap animation (400 ms) when switching between two
+    /// non-minimized windows: the current foreground window arcs left/behind
+    /// while the target background window arcs right/forward, swapping Z-order
+    /// at the 200 ms midpoint.
+    pub fn switch_window(
+        gfx: &Gfx,
+        fg_frame: RECT,
+        bg_hwnd: isize,
+        bg_frame: RECT,
+        placement: Placement,
+    ) -> Option<Self> {
+        let Placement {
+            screen,
+            edge,
+            behind,
+        } = placement;
+        let fg_visible = intersect(fg_frame, screen);
+        let bg_visible = intersect(bg_frame, screen);
+        if is_empty(fg_visible) || is_empty(bg_visible) {
+            return None;
+        }
+        let fg_image = screen::capture(fg_visible)?;
+        let bg_image = screen::capture_window(bg_hwnd, bg_visible);
+        let (overlay, target, root) = create_overlay(gfx, screen)?;
+        type WindowSprite = (SpriteVisual, Vector3);
+        let setup = || -> Result<(WindowSprite, Option<WindowSprite>)> {
+            let children = root.Children()?;
+            let bg = match bg_image {
+                Some(ref image) => {
+                    let (visual, origin) = make_window_sprite(gfx, image, bg_visible, screen)?;
+                    children.InsertAtTop(&visual)?;
+                    Some((visual, origin))
+                }
+                None => None,
+            };
+            let fg = make_window_sprite(gfx, &fg_image, fg_visible, screen)?;
+            children.InsertAtTop(&fg.0)?;
+            Ok((fg, bg))
+        };
+        let Ok(((fg, fg_origin), bg)) = setup() else {
+            // SAFETY: Our own window, destroyed once.
+            unsafe {
+                let _ = DestroyWindow(overlay);
+            }
+            return None;
+        };
+        if show_overlay(overlay, behind).is_err() {
+            // SAFETY: Our own window, destroyed once.
+            unsafe {
+                let _ = DestroyWindow(overlay);
+            }
+            return None;
+        }
+        // Present the captured foreground on screen before the target window rises underneath.
+        // SAFETY: Synchronizes with the next DWM composition frame.
+        unsafe {
+            let _ = DwmFlush();
+        }
+        let arc_x = ((screen.right - screen.left) as f32 * 0.16).clamp(140.0, 320.0);
+        let arc_y = 24.0;
+        let phase1_bezier = (Vector2::new(0.42, 0.0), Vector2::new(0.58, 1.0));
+        let fg_mid = Vector3::new(fg_origin.X - arc_x, fg_origin.Y + arc_y, 0.0);
+        let phase1 = animate_swap_visual(
+            gfx,
+            &fg,
+            Some(fg_origin),
+            fg_mid,
+            Some(1.0),
+            0.84,
+            Some(1.0),
+            0.88,
+            SWITCH_HALF,
+            phase1_bezier,
+        )
+        .and_then(|()| {
+            if let Some((ref bg_visual, bg_origin)) = bg {
+                let bg_mid = Vector3::new(bg_origin.X + arc_x, bg_origin.Y - arc_y, 0.0);
+                animate_swap_visual(
+                    gfx,
+                    bg_visual,
+                    Some(bg_origin),
+                    bg_mid,
+                    Some(0.88),
+                    0.95,
+                    Some(0.88),
+                    1.0,
+                    SWITCH_HALF,
+                    phase1_bezier,
+                )?;
+            }
+            Ok(())
+        });
+        if phase1.is_err() {
+            // SAFETY: Our own window, destroyed once.
+            unsafe {
+                let _ = DestroyWindow(overlay);
+            }
+            return None;
+        }
+        let (bg_visual, bg_origin) = match bg {
+            Some((visual, origin)) => (Some(visual), Some(origin)),
+            None => (None, None),
+        };
+        let now = Instant::now();
+        let turn = Turn::new(edge, screen);
+        let window = turn.edges(local(bg_visible, screen));
+        Some(Self {
+            hwnd: bg_hwnd,
+            created_at: now,
+            seconds: (SWITCH_HALF * 2).as_secs_f32(),
+            foreground: tracker::foreground_window(),
+            overlay,
+            stand: None,
+            _target: target,
+            root,
+            screen,
+            turn,
+            source: bg_visible,
+            genie: Genie {
+                window,
+                slot: window,
+            },
+            aimed: true,
+            phase: Phase::Swapping {
+                started: now,
+                swapped: false,
+                fg,
+                bg: bg_visual,
+                fg_origin,
+                bg_origin,
+                fade_started: None,
+            },
+            restoring: false,
+            restore_pending: false,
+            captured: None,
+        })
+    }
+
     /// Advances the animation; returns `false` once it has finished (or cannot go on).
     pub fn step(&mut self, gfx: &Gfx, now: Instant) -> bool {
         let elapsed = now.saturating_duration_since(self.created_at);
@@ -1131,8 +1364,8 @@ impl Flight {
                 unminimized_at,
                 fade_started,
             } => {
-                if let Some(fading) = *fade_started {
-                    return now.saturating_duration_since(fading) < RESTORE_FADE;
+                if let Some((fading, duration)) = *fade_started {
+                    return now.saturating_duration_since(fading) < duration;
                 }
                 let timed_out = now.saturating_duration_since(*started) >= SETTLE_MAX;
                 if !timed_out {
@@ -1151,6 +1384,75 @@ impl Flight {
                     }
                 }
                 if fade_out(gfx, &self.root, RESTORE_FADE).is_ok() {
+                    *fade_started = Some((now, RESTORE_FADE));
+                    true
+                } else {
+                    false
+                }
+            }
+            Phase::Swapping {
+                started,
+                swapped,
+                fg,
+                bg,
+                fg_origin,
+                bg_origin,
+                fade_started,
+            } => {
+                if let Some(fading) = *fade_started {
+                    return now.saturating_duration_since(fading) < SWITCH_FADE;
+                }
+                let elapsed = now.saturating_duration_since(*started);
+                if !*swapped {
+                    if elapsed < SWITCH_HALF {
+                        return true;
+                    }
+                    *swapped = true;
+                    let phase2_bezier = (Vector2::new(0.22, 0.85), Vector2::new(0.36, 1.0));
+                    if let (Some(bg_visual), Some(bg_pos)) = (bg.as_ref(), *bg_origin) {
+                        if let Ok(children) = self.root.Children() {
+                            let _ = children.Remove(bg_visual);
+                            let _ = children.InsertAtTop(bg_visual);
+                        }
+                        if animate_swap_visual(
+                            gfx,
+                            bg_visual,
+                            None,
+                            bg_pos,
+                            None,
+                            1.0,
+                            None,
+                            1.0,
+                            SWITCH_HALF,
+                            phase2_bezier,
+                        )
+                        .is_err()
+                        {
+                            return false;
+                        }
+                    }
+                    if animate_swap_visual(
+                        gfx,
+                        fg,
+                        None,
+                        *fg_origin,
+                        None,
+                        0.92,
+                        None,
+                        0.0,
+                        SWITCH_HALF,
+                        phase2_bezier,
+                    )
+                    .is_err()
+                    {
+                        return false;
+                    }
+                    return true;
+                }
+                if elapsed < SWITCH_HALF * 2 {
+                    return true;
+                }
+                if fade_out(gfx, &self.root, SWITCH_FADE).is_ok() {
                     *fade_started = Some(now);
                     true
                 } else {
