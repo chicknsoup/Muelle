@@ -81,7 +81,7 @@ jobs:
           $portableZip = "upload/SoupDock_${env:VERSION}_x64-portable.zip"
           Compress-Archive -Path "$portableStage/*" -DestinationPath $portableZip -Force
 
-          # Optional Tauri updater artifacts when TAURI_SIGNING_PRIVATE_KEY is configured
+          # Tauri updater artifacts (.sig + latest.json) when TAURI_SIGNING_PRIVATE_KEY is configured
           $sigPath = "$setupPath.sig"
           if (Test-Path -LiteralPath $sigPath) {
             Copy-Item $sigPath upload/
@@ -100,6 +100,8 @@ jobs:
               }
             }
             $manifest | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM upload/latest.json
+          } elseif ($env:GITHUB_EVENT_NAME -eq 'push') {
+            throw "Expected updater signature not found at $sigPath. Ensure TAURI_SIGNING_PRIVATE_KEY is set in Repository secrets."
           }
 
           # SHA-256 checksums for all release assets
