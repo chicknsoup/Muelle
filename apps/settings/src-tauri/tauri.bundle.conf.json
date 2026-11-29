@@ -5,13 +5,13 @@
     "targets": [
       "nsis"
     ],
-    "publisher": "Muelle",
-    "copyright": "Copyright (c) 2026 Muelle contributors",
-    "homepage": "https://github.com/crafter-station/Muelle",
-    "shortDescription": "Dock estilo macOS para Windows",
+    "publisher": "SoupDock",
+    "copyright": "Copyright (c) 2026 SoupDock contributors",
+    "homepage": "https://github.com/chicknsoup/soupdock",
+    "shortDescription": "macOS-style dock and menu bar for Windows",
     "category": "Utility",
     "externalBin": [
-      "binaries/muelle"
+      "binaries/soupdock"
     ],
     "windows": {
       "nsis": {

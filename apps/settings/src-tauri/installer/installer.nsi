@@ -562,7 +562,7 @@ Function .onInit
   StrCpy $MuelleFirstInstall 0
   ReadRegStr $R0 SHCTX "${UNINSTKEY}" "UninstallString"
   ${If} $R0 == ""
-  ${AndIfNot} ${FileExists} "$INSTDIR\muelle.exe"
+  ${AndIfNot} ${FileExists} "$INSTDIR\soupdock.exe"
     StrCpy $MuelleFirstInstall 1
   ${EndIf}
 
