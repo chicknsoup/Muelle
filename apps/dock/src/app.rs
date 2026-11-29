@@ -109,7 +109,8 @@ pub use events::{
     menu_bar_slider_release, menu_bar_tick, menu_bar_tray_tick, menu_bar_volume_flush,
     menu_bar_volume_popup_timeout, multi_window_view_dismiss, multi_window_view_middle_click,
     multi_window_view_press, multi_window_view_release, multi_window_view_scroll,
-    multi_window_view_tick, tray_menu_input, tray_menu_tick,
+    multi_window_view_tick, tray_menu_input, tray_menu_tick, widget_context_menu,
+    widget_dismiss_overlay, widget_move, widget_press, widget_release,
 };
 pub(crate) use input::primary_button_down;
 pub use lifecycle::{request_quit, run};
@@ -234,6 +235,10 @@ const PREVIEW_TIMER: usize = 13;
 const MASCOT_TIMER: usize = 14;
 const MASCOT_POLL_MS: u32 = 50;
 const COMPANION_TIMER: usize = 20;
+const WIDGET_TICK_TIMER: usize = 21;
+const WIDGET_TICK_MS: u32 = 1000;
+const WIDGET_HOTKEY_ID: i32 = 1;
+const WIDGET_MEDIA_CHANGED: u32 = WM_APP + 25;
 const EDGE_TIMER: usize = 15;
 /// The charger act at most this often, however many times it is plugged.
 const CHARGING_AGAIN: std::time::Duration = std::time::Duration::from_secs(10 * 60);
@@ -808,6 +813,7 @@ pub(crate) struct App {
     tray_host: Option<TrayHost>,
     tray_menu: Option<TrayMenu>,
     calendar: Option<Calendar>,
+    widgets: Option<crate::widgets::WidgetHost>,
     /// The group whose view a press on the dock closed: releasing on that
     /// group then leaves it closed rather than opening it again.
     group_was_open: Option<String>,

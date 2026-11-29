@@ -214,6 +214,15 @@ impl App {
         }
         self.sync_thumbnails();
         self.apply_menu_bar_setting();
+        if let Some(widgets) = &mut self.widgets
+            && let Err(error) = widgets.apply_config(
+                &self.gfx,
+                super::WIDGET_MEDIA_CHANGED,
+                self.config.widgets.clone(),
+            )
+        {
+            eprintln!("muelle: widgets: {error:#}");
+        }
         self.sync_tray_host();
         self.update_menu_bar_app()?;
         self.calm_windows();

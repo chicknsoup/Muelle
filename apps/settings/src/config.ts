@@ -25,6 +25,24 @@ export interface SearchKeyword {
   url: string;
 }
 
+export type WidgetKind = "clock" | "calendar" | "systemMonitor" | "media" | "notes";
+export type WidgetSize = "small" | "medium" | "large";
+export interface WidgetItem {
+  id: string;
+  kind: WidgetKind;
+  size: WidgetSize;
+  x: number;
+  y: number;
+  note: string;
+}
+export interface WidgetsConfig {
+  enabled: boolean;
+  locked: boolean;
+  snapToGrid: boolean;
+  overlayHotkey: string;
+  items: WidgetItem[];
+}
+
 /** Mirrors `muelle_config::SearchConfig`. */
 export interface SearchConfig {
   enabled: boolean;
@@ -152,6 +170,7 @@ export interface Config {
   /** The folder shown at the right of the dock, whose contents open as a menu. */
   shortcutsFolder: string | null;
   search: SearchConfig;
+  widgets?: WidgetsConfig;
   menuBarCircle?: boolean;
   menuBarCircleMenu?: boolean;
   menuBarIcon?: MenuBarIcon;

@@ -133,6 +133,7 @@ impl Fixture {
             tray_host: None,
             tray_menu: None,
             calendar: None,
+            widgets: None,
             group_was_open: None,
             ghost: None,
             menu_open: false,

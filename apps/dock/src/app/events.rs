@@ -16,10 +16,10 @@ use windows::Win32::{
             EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND, HMENU, KillTimer, MA_ACTIVATE,
             MA_NOACTIVATE, OBJID_WINDOW, PostMessageW, PostQuitMessage, SPI_SETDESKWALLPAPER,
             SetTimer, WM_CAPTURECHANGED, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
-            WM_DWMCOLORIZATIONCOLORCHANGED, WM_INITMENUPOPUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
-            WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_RBUTTONUP,
-            WM_SETTINGCHANGE, WM_THEMECHANGED, WM_TIMER, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK,
-            WTS_SESSION_UNLOCK,
+            WM_DWMCOLORIZATIONCOLORCHANGED, WM_HOTKEY, WM_INITMENUPOPUP, WM_LBUTTONDOWN,
+            WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
+            WM_RBUTTONUP, WM_SETTINGCHANGE, WM_THEMECHANGED, WM_TIMER, WM_WTSSESSION_CHANGE,
+            WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
         },
     },
 };
@@ -40,7 +40,8 @@ use super::{
     SHELL_HOOK,
     SPI_SETWORKAREA, SPRING_TIMER, SWITCHER_TIMER, SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED,
     TASKBAR_DELAY_MS, TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN, TASKBAR_TIMER, TRIM_TIMER,
-    UPDATE_TIMER, WELCOME_TIMER, WM_MOUSELEAVE, WM_POWERBROADCAST,
+    UPDATE_TIMER, WELCOME_TIMER, WIDGET_HOTKEY_ID, WIDGET_MEDIA_CHANGED, WIDGET_TICK_TIMER,
+    WM_MOUSELEAVE, WM_POWERBROADCAST,
     feedback::query_bin_in_background,
     lifecycle::{is_tracked, main_window},
     with_app, with_app_then,
@@ -718,6 +719,51 @@ pub fn drop_files(x: i32, y: i32) -> DROPEFFECT {
     with_app_value("soltar archivos", |app| app.on_drop(POINT { x, y }))
 }
 
+pub fn widget_press(hwnd: HWND) {
+    with_app("widgets", |app| {
+        if let Some(widgets) = &mut app.widgets {
+            widgets.on_press(hwnd);
+        }
+        Ok(())
+    });
+}
+
+pub fn widget_move(hwnd: HWND) {
+    with_app("widgets", |app| {
+        if let Some(widgets) = &mut app.widgets {
+            widgets.on_move(hwnd);
+        }
+        Ok(())
+    });
+}
+
+pub fn widget_release(hwnd: HWND, point: POINT) {
+    with_app("widgets", |app| {
+        if let Some(widgets) = &mut app.widgets {
+            widgets.on_release(&app.gfx, hwnd, point)?;
+        }
+        Ok(())
+    });
+}
+
+pub fn widget_context_menu(hwnd: HWND) {
+    with_app("widgets", |app| {
+        if let Some(widgets) = &mut app.widgets {
+            widgets.on_context_menu(&app.gfx, hwnd)?;
+        }
+        Ok(())
+    });
+}
+
+pub fn widget_dismiss_overlay() {
+    with_app("widgets", |app| {
+        if let Some(widgets) = &mut app.widgets {
+            widgets.dismiss_overlay();
+        }
+        Ok(())
+    });
+}
+
 pub(super) unsafe extern "system" fn wndproc(
     hwnd: HWND,
     msg: u32,
@@ -900,6 +946,30 @@ pub(super) unsafe extern "system" fn wndproc(
         }
         WM_TIMER if w.0 == super::COMPANION_TIMER => {
             with_app("mascota en reposo", App::companion_tick)
+        }
+        WM_TIMER if w.0 == WIDGET_TICK_TIMER => {
+            with_app("widgets", |app| {
+                if let Some(widgets) = &mut app.widgets {
+                    widgets.tick(&app.gfx)?;
+                }
+                Ok(())
+            });
+        }
+        WM_HOTKEY if w.0 == WIDGET_HOTKEY_ID as usize => {
+            with_app("overlay de widgets", |app| {
+                if let Some(widgets) = &mut app.widgets {
+                    widgets.toggle_overlay();
+                }
+                Ok(())
+            });
+        }
+        WIDGET_MEDIA_CHANGED => {
+            with_app("medios de widgets", |app| {
+                if let Some(widgets) = &mut app.widgets {
+                    widgets.on_media_changed(&app.gfx)?;
+                }
+                Ok(())
+            });
         }
         WM_TIMER if w.0 == WELCOME_TIMER => with_app("bienvenida", App::welcome),
         WM_TIMER if w.0 == BREAK_TIMER => with_app("descanso", App::break_tick),

@@ -15,9 +15,11 @@ use thiserror::Error;
 mod controls;
 mod look;
 mod search;
+mod widgets;
 pub use controls::*;
 pub use look::*;
 pub use search::*;
+pub use widgets::*;
 
 pub const CURRENT_VERSION: u32 = 1;
 
@@ -225,6 +227,8 @@ pub struct Config {
     pub shortcuts_folder: Option<String>,
     /// The search window, opened by its shortcut or the menu bar's button.
     pub search: SearchConfig,
+    /// Desktop widgets and their overlay shortcut.
+    pub widgets: WidgetsConfig,
     // Retired switches, whose saved values are ignored: the attention
     // indicator follows Windows' own "Show badges on taskbar apps"; icons
     // always bounce for attention; window previews always have a close
@@ -621,6 +625,7 @@ impl Config {
             .map(|file| file.trim().to_owned())
             .filter(|file| !file.is_empty());
         self.search = self.search.sanitized();
+        self.widgets = self.widgets.sanitized();
         self.weather_location = self.weather_location.filter(|location| location.valid());
         self.weather_city = self.weather_city.filter(WeatherCity::valid);
         self.weather_auto_city = self.weather_auto_city.filter(|city| {
@@ -739,6 +744,7 @@ impl Default for Config {
             menu_bar_appearance: None,
             shortcuts_folder: None,
             search: SearchConfig::default(),
+            widgets: WidgetsConfig::default(),
         }
     }
 }

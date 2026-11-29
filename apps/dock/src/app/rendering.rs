@@ -124,6 +124,9 @@ impl App {
         if let Some(center) = &self.control_center {
             center.refresh_backdrops(&self.gfx)?;
         }
+        if let Some(widgets) = &self.widgets {
+            widgets.refresh_backdrops(&self.gfx)?;
+        }
         if let Some(calendar) = &self.calendar {
             calendar.refresh_backdrops(&self.gfx)?;
         }

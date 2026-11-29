@@ -6,13 +6,14 @@
 
 import type { ReactNode } from "react";
 
-export type SectionId = "appearance" | "dock" | "windows" | "menubar" | "search" | "system";
+export type SectionId = "appearance" | "dock" | "windows" | "menubar" | "widgets" | "search" | "system";
 
 const TILES: Record<SectionId, [string, string]> = {
   appearance: ["#5c5c62", "#1c1c1e"],
   dock: ["#4aa3ff", "#0a6cf0"],
   windows: ["#b57bff", "#7d3ff0"],
   menubar: ["#ff9f45", "#f0640a"],
+  widgets: ["#5ac8fa", "#007aff"],
   search: ["#4fd08a", "#17944f"],
   system: ["#a1a1a6", "#6e6e73"],
 };
@@ -48,6 +49,14 @@ const GLYPHS: Record<SectionId, ReactNode> = {
       <rect x="4" y="5" width="16" height="14" rx="2" fill="#fff" opacity="0.55" />
       <rect x="4" y="5" width="16" height="3.6" rx="1.6" fill="#fff" />
       <circle cx="16.8" cy="6.8" r="0.9" fill="#f0640a" />
+    </>
+  ),
+  // Four dashboard cards.
+  widgets: (
+    <>
+      <rect x="4.5" y="4.5" width="6.5" height="6.5" rx="1.8" fill="#fff" />
+      <rect x="13" y="4.5" width="6.5" height="6.5" rx="1.8" fill="#fff" opacity="0.65" />
+      <rect x="4.5" y="13" width="15" height="6.5" rx="1.8" fill="#fff" opacity="0.85" />
     </>
   ),
   // A magnifying glass.

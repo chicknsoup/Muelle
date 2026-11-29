@@ -155,7 +155,7 @@ function fixture(section = "menubar", config = {}, save = async () => {}, galler
 }
 
 test("each section renders only its own controls, in every language and visibility state", () => {
-  const markers = { appearance: "themeHint", dock: "size", windows: "genie", menubar: "menuBarShow", search: "searchEnabledHint", system: "autostart" };
+  const markers = { appearance: "themeHint", dock: "size", windows: "genie", menubar: "menuBarShow", widgets: "widgetsEnabledHint", search: "searchEnabledHint", system: "autostart" };
   for (const language of Object.keys(texts)) for (const menuBar of [true, false]) {
     for (const section of Object.keys(markers)) {
       const view = fixture(section, { language, menuBar });

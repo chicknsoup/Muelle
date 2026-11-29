@@ -50,6 +50,7 @@ import { Card, Row, Segmented, Select, Slider, SubRow, Toggle, VisualChoices } f
 import { DockDensityPreview, DockPreview, IslandPreview, MascotPreview, MenuIconPreview, SettingIcon, SpeedPreview, ThemePreview } from "./visuals";
 import { type SectionId, SectionIcon } from "./icons";
 import { SearchSection } from "./SearchSection";
+import { DEFAULT_WIDGETS, WidgetsSection } from "./WidgetsSection";
 import { UpdateBanner } from "./UpdateBanner";
 import { WallpaperGallery } from "./WallpaperGallery";
 import { WeatherSettings } from "./WeatherSettings";
@@ -1014,6 +1015,14 @@ export function App() {
                 </>
               ) : null}
             </>
+          ) : section === "widgets" ? (
+            <WidgetsSection
+              t={t}
+              widgets={config.widgets ?? DEFAULT_WIDGETS}
+              onChange={(patch) =>
+                update({ widgets: { ...(config.widgets ?? DEFAULT_WIDGETS), ...patch } })
+              }
+            />
           ) : section === "search" ? (
             <SearchSection
               t={t}
@@ -1114,7 +1123,7 @@ function updateHint(t: Texts, state: UpdateState, version: string): string {
   }
 }
 
-const SECTIONS: readonly SectionId[] = ["appearance", "dock", "windows", "menubar", "search", "system"];
+const SECTIONS: readonly SectionId[] = ["appearance", "dock", "windows", "menubar", "widgets", "search", "system"];
 
 const ALL_TILES = Object.fromEntries(CONTROL_TILES.map((tile) => [tile, true])) as ControlTiles;
 
@@ -1178,6 +1187,8 @@ function sectionTitle(t: Texts, section: SectionId): string {
       return t.windows;
     case "menubar":
       return t.menuBar;
+    case "widgets":
+      return t.widgets;
     case "search":
       return t.search;
     case "system":

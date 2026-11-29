@@ -42,6 +42,7 @@ mod thumbnails;
 mod tray_menu;
 mod usage;
 mod weather;
+mod widgets;
 
 use std::env;
 

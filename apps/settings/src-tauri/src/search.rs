@@ -13,7 +13,7 @@ pub fn section_from(args: impl IntoIterator<Item = String>) -> Option<String> {
     args.into_iter()
         .skip_while(|arg| arg != SECTION_ARG)
         .nth(1)
-        .filter(|section| section == "search")
+        .filter(|section| matches!(section.as_str(), "search" | "widgets"))
 }
 
 #[derive(Serialize)]

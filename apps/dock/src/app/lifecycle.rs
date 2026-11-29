@@ -281,6 +281,7 @@ pub fn run() -> Result<()> {
             tray_host: None,
             tray_menu: None,
             calendar: None,
+            widgets: None,
             group_was_open: None,
             ghost: None,
             menu_open: false,
@@ -341,6 +342,19 @@ pub fn run() -> Result<()> {
         // Otherwise the bar shows no app name until the user switches windows.
         if let Err(error) = app.update_menu_bar_app() {
             eprintln!("muelle: barra superior: {error:#}");
+        }
+        match crate::widgets::WidgetHost::new(
+            &app.gfx,
+            input,
+            super::WIDGET_HOTKEY_ID,
+            super::WIDGET_MEDIA_CHANGED,
+            app.config.widgets.clone(),
+        ) {
+            Ok(host) => {
+                app.widgets = Some(host);
+                SetTimer(Some(input), super::WIDGET_TICK_TIMER, super::WIDGET_TICK_MS, None);
+            }
+            Err(error) => eprintln!("muelle: widgets: {error:#}"),
         }
 
         // The shell notifies this window when a window is created, closed,
