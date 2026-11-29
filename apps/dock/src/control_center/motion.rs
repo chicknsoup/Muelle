@@ -15,8 +15,6 @@ use windows::{
 use windows_numerics::{Vector2, Vector3};
 
 pub const OPEN_MS: u64 = 360;
-/// The longest a tile waits before setting off.
-const STAGGER_MS: f32 = 70.0;
 pub const CLOSE_MS: u64 = 190;
 pub const EXPAND_MS: u64 = 340;
 pub const COLLAPSE_MS: u64 = 240;
@@ -186,30 +184,6 @@ impl Motion {
         }
     }
 
-    /// Tiles spring out of the button, the nearest first. Each tile scales
-    /// about its `CenterPoint`, which is its `center`.
-    pub fn open(&self, tiles: &[(ContainerVisual, Vector2)], origin: Vector2) -> Result<()> {
-        let far = tiles
-            .iter()
-            .map(|(_, center)| distance(*center, origin))
-            .fold(1.0_f32, f32::max);
-        let settle = self.settle()?;
-        for (tile, center) in tiles {
-            let delay = (distance(*center, origin) / far * STAGGER_MS) as u64;
-            self.go(
-                tile,
-                Some(Self::tucked(*center, origin)),
-                Pose::rest(),
-                OPEN_MS,
-                delay,
-                OPEN_MS / 2,
-                &settle,
-                true,
-            )?;
-        }
-        Ok(())
-    }
-
     /// One menu springs out of the button, at once.
     pub fn appear(&self, menu: &ContainerVisual, center: Vector2, origin: Vector2) -> Result<()> {
         let settle = self.settle()?;
@@ -335,8 +309,4 @@ impl Motion {
         };
         self.go(tile, None, pose, PRESS_MS * 2, 0, 1, &settle, !down)
     }
-}
-
-fn distance(a: Vector2, b: Vector2) -> f32 {
-    (a.X - b.X).hypot(a.Y - b.Y)
 }

@@ -91,13 +91,17 @@ const CELL: f32 = 64.0;
 const GAP: f32 = 12.0;
 const GRID: f32 = 4.0 * CELL + 3.0 * GAP;
 const TWO: f32 = 2.0 * CELL + GAP;
-/// Room around the tiles inside the window.
-const MARGIN: f32 = 12.0;
+/// Room around the glass panel inside the window, for its spring overshoot.
+const SPRING_MARGIN: f32 = 12.0;
+/// Inner padding between the glass container and the tiles.
+const PAD: f32 = 12.0;
+/// Total inset from window edge to the first tile.
+const MARGIN: f32 = SPRING_MARGIN + PAD;
 const MORE_HEIGHT: f32 = 28.0;
 const HEIGHT: f32 = 6.0 * (CELL + GAP) + MORE_HEIGHT;
-/// Distance from the screen's right edge and from the menu bar.
-const EDGE: f32 = 12.0;
-const DROP: f32 = 8.0;
+/// Distance from the screen's right edge and from the menu bar (matching Calendar).
+const EDGE: f32 = 8.0;
+const DROP: f32 = 6.0;
 const CORNER: f32 = 24.0;
 const WHITE: Color = rgba(255, 255, 255, 255);
 
@@ -263,6 +267,16 @@ impl Grid {
             .iter()
             .find(|(tile, _)| *tile == wanted)
             .map_or([0.0; 4], |(_, place)| *place)
+    }
+
+    /// Unified container covering every shown tile with `PAD` inner padding on all sides.
+    fn container(&self) -> [f32; 4] {
+        let height = self
+            .0
+            .iter()
+            .map(|(_, place)| place[1] + place[3])
+            .fold(0.0_f32, f32::max);
+        [-PAD, -PAD, GRID + 2.0 * PAD, height + 2.0 * PAD]
     }
 }
 
@@ -458,11 +472,11 @@ fn slider_percent((start, length): (f32, f32), x: i32) -> u8 {
 /// edge is `top`: against the right of the screen, shrunk if it would not fit.
 fn placement(screen: RECT, top: i32, scale: f32) -> (f32, RECT) {
     let available = (screen.bottom - top) as f32;
-    let scale = scale.min(available / (HEIGHT + MARGIN + DROP + EDGE));
+    let scale = scale.min(available / (HEIGHT + 2.0 * PAD + SPRING_MARGIN + DROP + EDGE));
     let px = |v: f32| (v * scale).round() as i32;
     let (width, height) = (px(GRID + 2.0 * MARGIN), px(HEIGHT + 2.0 * MARGIN));
-    let left = (screen.right - px(EDGE - MARGIN) - width).max(screen.left);
-    let top = top + px(DROP) - px(MARGIN).min(px(DROP));
+    let left = (screen.right - px(EDGE - SPRING_MARGIN) - width).max(screen.left);
+    let top = (top + px(DROP) - px(SPRING_MARGIN)).max(screen.top);
     (
         scale,
         RECT {
@@ -573,10 +587,12 @@ fn under(bounds: RECT, screen: RECT, button: RECT, scale: f32) -> RECT {
     let left = (button.left - (MARGIN * scale).round() as i32)
         .max(screen.left)
         .min(bounds.left);
+    let top = (bounds.top - (PAD * scale).round() as i32).max(screen.top);
     RECT {
         left,
+        top,
         right: left + (bounds.right - bounds.left),
-        ..bounds
+        bottom: top + (bounds.bottom - bounds.top),
     }
 }
 
@@ -677,6 +693,7 @@ pub struct ControlCenter {
     /// The grid of tiles, one container each, kept across redraws so that a
     /// redraw does not interrupt their movement.
     grid: ContainerVisual,
+    backdrop: ContainerVisual,
     tiles: Vec<ContainerVisual>,
     /// The open page.
     page_layer: ContainerVisual,
@@ -736,6 +753,12 @@ impl ControlCenter {
         grid.SetSize(size)?;
         grid.SetCenterPoint(Vector3::new(size.X / 2.0, size.Y / 2.0, 0.0))?;
         let places = Grid::new(shown);
+        let backdrop_center = middle(spread(pixels(scale, places.container())));
+        grid.SetCenterPoint(Vector3::new(backdrop_center.X, backdrop_center.Y, 0.0))?;
+        let backdrop = c.CreateContainerVisual()?;
+        backdrop.SetSize(size)?;
+        backdrop.SetCenterPoint(Vector3::new(backdrop_center.X, backdrop_center.Y, 0.0))?;
+        grid.Children()?.InsertAtTop(&backdrop)?;
         let mut tiles = Vec::with_capacity(places.0.len());
         for &(_, place) in &places.0 {
             let tile = c.CreateContainerVisual()?;
@@ -784,6 +807,7 @@ impl ControlCenter {
             target: None,
             places,
             grid,
+            backdrop,
             tiles,
             page_layer,
             scrim: None,
@@ -837,7 +861,7 @@ impl ControlCenter {
         match opening.alone() {
             None => center
                 .motion
-                .open(&center.moving_tiles(), center.origin())?,
+                .appear(&center.grid, center.grid_center(), center.origin())?,
             Some(tile) => center.show_alone(gfx, tile)?,
         }
         // SAFETY: Shows our window without taking the focus from the app in front.
@@ -872,14 +896,8 @@ impl ControlCenter {
         }
     }
 
-    fn moving_tiles(&self) -> Vec<(ContainerVisual, Vector2)> {
-        self.tiles
-            .iter()
-            .zip(&self.places.0)
-            .map(|(visual, &(_, place))| {
-                (visual.clone(), middle(spread(pixels(self.scale, place))))
-            })
-            .collect()
+    fn grid_center(&self) -> Vector2 {
+        middle(spread(pixels(self.scale, self.places.container())))
     }
 
     /// The menu bar's button it hangs from, on screen.
@@ -930,7 +948,9 @@ impl ControlCenter {
                 self.motion
                     .close(&[(self.page_layer.clone(), center)], self.origin())?;
             }
-            _ => self.motion.close(&self.moving_tiles(), self.origin())?,
+            _ => self
+                .motion
+                .close(&[(self.grid.clone(), self.grid_center())], self.origin())?,
         }
         Ok(true)
     }
@@ -1549,6 +1569,10 @@ impl ControlCenter {
     /// containers stay, with whatever movement they are in.
     fn build(&mut self, gfx: &Gfx, look: &Look) -> Result<()> {
         let theme = Theme::for_controls(look.appearance);
+        let backdrop_layers = self.backdrop.Children()?;
+        backdrop_layers.RemoveAll()?;
+        let backdrop_painter = self.painter(gfx, backdrop_layers, look);
+        backdrop_painter.panel(theme, self.places.container(), CORNER + 4.0)?;
         // A hidden slider has nothing to move.
         for index in 0..self.places.0.len() {
             let (tile, place) = self.places.0[index];
@@ -1562,7 +1586,7 @@ impl ControlCenter {
                 Tile::Media | Tile::Display | Tile::Sound => CORNER,
                 _ => place[3] / 2.0,
             };
-            painter.panel(theme, place, radius)?;
+            painter.tile_card(place, radius)?;
             match tile {
                 Tile::Network => draw_network(&painter, place, look)?,
                 Tile::Media => draw_media(&painter, place, look)?,
@@ -1789,6 +1813,28 @@ impl Painter<'_> {
         )?;
         panel.SetOffset(Vector3::new(left, top, 0.0))?;
         self.layers.InsertAtTop(&panel)?;
+        Ok(())
+    }
+
+    /// Subtle translucent card surface for a tile inside the unified container.
+    fn tile_card(&self, place: [f32; 4], radius: f32) -> Result<()> {
+        let [left, top, width, height] = spread(pixels(self.scale, place));
+        let (fill, rim) = if self.light {
+            (rgba(255, 255, 255, 118), Some(rgba(0, 0, 0, 22)))
+        } else {
+            (rgba(255, 255, 255, 24), Some(rgba(255, 255, 255, 36)))
+        };
+        retained_rounded_box(
+            &self.gfx.compositor,
+            &self.layers,
+            left,
+            top,
+            width,
+            height,
+            (radius * self.scale).round(),
+            fill,
+            rim,
+        )?;
         Ok(())
     }
 
@@ -2424,11 +2470,13 @@ mod tests {
             right: left + 30,
             bottom: 28,
         };
-        // Near the edge it keeps the control center's place.
-        assert_eq!(under(bounds, screen, icon(1800), scale), bounds);
+        // Near the edge it keeps the control center's horizontal place.
+        let near = under(bounds, screen, icon(1800), scale);
+        assert_eq!(near.left, bounds.left);
+        assert_eq!(near.right, bounds.right);
         // Further in, it follows the icon.
         let moved = under(bounds, screen, icon(1000), scale);
-        assert_eq!(moved.left, 988);
+        assert_eq!(moved.left, 1000 - MARGIN as i32);
         assert_eq!(moved.right - moved.left, bounds.right - bounds.left);
     }
 
@@ -2436,8 +2484,11 @@ mod tests {
     fn it_opens_at_the_right_under_the_bar_and_shrinks_to_fit() {
         let (scale, bounds) = placement(SCREEN, 28, 1.0);
         assert_eq!(scale, 1.0);
-        assert_eq!(bounds.right, SCREEN.right);
-        assert_eq!(bounds.top, 28);
+        assert_eq!(
+            bounds.right - SPRING_MARGIN as i32,
+            SCREEN.right - EDGE as i32
+        );
+        assert_eq!(bounds.top + SPRING_MARGIN as i32, 28 + DROP as i32);
         assert!(bounds.bottom <= SCREEN.bottom);
         let small = RECT {
             bottom: 600,
