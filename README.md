@@ -1,27 +1,32 @@
 <div align="center">
-  
-<img width="50%" alt="Frame 1116606779" src="https://github.com/user-attachments/assets/8c715a53-a0df-4780-9dd4-09ce3ccd9043" />
 
-### A lightweight, macOS-inspired dock for Windows 10 and 11
+# SoupDock
 
-  Muelle replaces the Windows taskbar with a customizable dock and an optional
-  macOS-style menu bar.
+### A lightweight, macOS-inspired dock, menu bar, and desktop widgets for Windows 10 and 11
+
+SoupDock replaces the Windows taskbar with a customizable glass dock, an optional
+macOS-style menu bar, Spotlight-like search, and native desktop widgets.
+
+*Forked from [crafter-station/Muelle](https://github.com/crafter-station/Muelle).*
 
 </div>
 
-<img width="1500" height="436" alt="Frame 1116606780" src="https://github.com/user-attachments/assets/3c91b488-214d-453d-a8c2-a9e0dc7f245e" />
+<img width="1500" height="436" alt="SoupDock dock preview" src="https://github.com/user-attachments/assets/3c91b488-214d-453d-a8c2-a9e0dc7f245e" />
 
-<img width="1000" height="259" alt="ezgif-6345057d171e16ef" src="https://github.com/user-attachments/assets/e5b2ce63-cec1-4d1d-8ef1-a4fa1c668c40" />
+<img width="1000" height="259" alt="SoupDock dock magnification" src="https://github.com/user-attachments/assets/e5b2ce63-cec1-4d1d-8ef1-a4fa1c668c40" />
 
 | Clawd Pet | Genie Effect on Minimize |
 | :---: | :---: |
-| ![GIF showing mascot the Dock and Menu Bar](https://github.com/user-attachments/assets/580b235e-6141-493a-a333-8f2b96f3acca) | ![GIF showing a window minimizing into the Dock with the Genie effect](https://github.com/user-attachments/assets/878503a8-7286-445d-826b-41c18da013bc) |
+| ![GIF showing mascot with the Dock and Menu Bar](https://github.com/user-attachments/assets/580b235e-6141-493a-a333-8f2b96f3acca) | ![GIF showing a window minimizing into the Dock with the Genie effect](https://github.com/user-attachments/assets/878503a8-7286-445d-a8c2-a9e0dc7f245e) |
 | **Usage preview** | **Usage detail** |
-| ![GIF showing the Dock and Menu Bar automatically hiding and reappearing](https://github.com/user-attachments/assets/60a8f7c0-20fc-429b-977f-d5b4b7d97d88) | ![GIF showing a window minimizing into the Dock with the Genie effect](https://github.com/user-attachments/assets/fbf21cf6-c1c0-4173-9d68-ae883f0d2a45) |
+| ![GIF showing the Dock and Menu Bar automatically hiding and reappearing](https://github.com/user-attachments/assets/60a8f7c0-20fc-429b-977f-d5b4b7d97d88) | ![GIF showing usage details in the Menu Bar](https://github.com/user-attachments/assets/fbf21cf6-c1c0-4173-9d68-ae883f0d2a45) |
 
 ## Features
 
-- Glass-style dock with smooth, cursor-based icon magnification.
+- Glass-style dock with smooth, cursor-based icon magnification and independent
+  dock size / icon size controls.
+- Uniform icon styling: customize icon shape, corner radius, padding, and
+  background styling in Settings → Dock.
 - Choose the dock's screen edge in Settings → Dock → *Position on screen*:
   left, bottom, or right. Bottom is the default.
 - Launch, pin, reorder, and manage apps, including recent apps and open windows.
@@ -33,6 +38,12 @@
 - Minimized windows fold into their app's icon with the Genie effect; turn on
   Settings → Windows → *Show minimized windows* to keep them as live thumbnails
   on the right side of the dock instead.
+- Optional **Win+D Genie effect** (off by default, in Settings → Windows): plays
+  the Genie minimize and restore animations for all currently visible windows
+  when pressing `Win+D`.
+- Optional **Orbital window switch animation** (off by default, in Settings):
+  smooth 400ms orbital transition when switching between app windows from the
+  dock.
 - Click the app already in front to minimize it, as on the Windows taskbar.
 - Right-click an app to see its jump list, with icons, as on the Windows
   taskbar: pinned and recent items, the app's own categories and its tasks.
@@ -42,39 +53,45 @@
 - Dock and menu bar visibility: always visible, automatic, or intelligent
   (hidden only while the active window reaches under them).
 - Appearance: follow Windows, or pick Light, Dark, Frosted glass, Clear or
-  Aurora; plus an offline wallpaper gallery.
+  Liquid Glass; plus an offline wallpaper gallery.
+- **Desktop Widgets**: native glass widgets on the desktop (Clock, Weather,
+  System Monitor, Media, Quick Notes, Calendar) that stay pinned to the desktop
+  across `Win+D`, support a configurable overlay hotkey to summon them above
+  all windows, and can be added, positioned, and customized in Settings → Widgets.
 - An optional system monitor in the menu bar: CPU, memory and network speed.
 - A search window, opened with Alt+Space or the menu bar's Search button:
   apps, Windows settings, files by name and by content (through the Windows
-  Search index), a calculator, web and keyword searches, and offline
-  definitions. It follows the dock's theme and language; configure it, or turn
-  it off, in Settings → Search. Definitions are English only and need the
-  [WordNet 3.1](https://wordnet.princeton.edu/) dictionary: from a copy of
-  this repository, run `scripts\Get-Dictionary.ps1` once.
+  Search index or **Everything IPC** for instant file search), a calculator,
+  web and keyword searches, and offline definitions. It follows the dock's theme
+  and language; configure it, or turn it off, in Settings → Search. Definitions
+  are English only and need the [WordNet 3.1](https://wordnet.princeton.edu/)
+  dictionary: from a copy of this repository, run `scripts\Get-Dictionary.ps1`
+  once.
 - A pixel-art mascot for moments worth it: AI plans, the battery, the network,
   the recycle bin and a daily hello. Pick Claude's crab, a cat, a fox, a
   capybara, a mochi or a girl; an optional break reminder is off by default.
 - Optional battery levels for compatible connected mice and headsets. Enable
   Settings → Menu bar → *Show accessory battery*; it is off by default.
-- A top menu bar with the app in front, clock, network, volume and battery, the
-  input language, microphone/camera in use, the hidden tray icons, plus
-  the Search and Task View buttons if enabled on the Windows taskbar. The
-  Widgets button is off by default and can be enabled in Settings. With more
-  than one display, each display shows the bar.
+- A top menu bar with the app in front, clock (with optional seconds), network,
+  volume (with scroll-wheel adjustment), and battery, the input language,
+  microphone/camera in use, the hidden tray icons, plus the Search and Task
+  View buttons if enabled on the Windows taskbar. The Widgets button is off by
+  default and can be enabled in Settings. With more than one display, each
+  display shows the bar.
 - A control center under the menu bar's button, as on macOS: Wi-Fi and
-  Bluetooth switches, what is playing, brightness (monitors that support
-  DDC/CI) and volume sliders, dark mode, and shortcuts to nearby sharing,
-  Focus, Task View, casting, the calculator, the clock and screenshots. A
-  click switches Wi-Fi, Bluetooth, Do Not Disturb, dark mode, mute or playback.
-  The menu bar's network icon opens the Wi-Fi menu by itself.
-  Hold a tile (or right-click it) for more: Wi-Fi networks, paired Bluetooth
-  devices, sound outputs, the player, virtual desktops, screen modes and
-  capture options. Windows lists the networks in range only with location
+  Bluetooth switches, what is playing, brightness (external monitors via DDC/CI
+  and built-in laptop displays via WMI) and volume sliders, dark mode, and
+  shortcuts to nearby sharing, Focus, Task View, casting, the calculator, the
+  clock and screenshots. A click switches Wi-Fi, Bluetooth, Do Not Disturb,
+  dark mode, mute or playback. The menu bar's network icon opens the Wi-Fi menu
+  by itself. Hold a tile (or right-click it) for more: Wi-Fi networks, paired
+  Bluetooth devices, sound outputs, the player, virtual desktops, screen modes
+  and capture options. Windows lists the networks in range only with location
   access on; without it the menu shows the connected and saved networks.
 - A tray menu in the same style under the menu bar's arrow, listing the
   notification area's icons; left and right clicks reach each app, and its
   menu opens beside its row with the tray menu still open. Windows
-  offers no list of them, so Muelle sits in front of the hidden taskbar and
+  offers no list of them, so SoupDock sits in front of the hidden taskbar and
   passes on what apps send it. An app that ignores the request to add its
   icon again appears after it is restarted; the menu's last row opens
   Windows' own tray menu meanwhile. The arrow points down while the menu is
@@ -95,28 +112,38 @@
   OpenCode Go, Z.ai GLM Coding Plan, Gemini CLI, and Antigravity. Z.ai shows
   its 5-hour and weekly limits; Gemini Pro and Flash quotas appear separately
   when available.
-- Separate Settings app with live changes and a configurable Genie animation.
-  Eight languages: English, Spanish, French, Simplified Chinese, Hindi, Arabic,
-  Bengali and Portuguese. Pick a language or follow Windows automatically.
+- Separate Settings app (`soupdock-cfg.exe`) with live changes and configurable
+  animations. Eight languages: English, Spanish, French, Simplified Chinese,
+  Hindi, Arabic, Bengali and Portuguese. Pick a language or follow Windows
+  automatically.
 
 The Genie effect is **on by default** and can be turned off in Settings → Windows.
-While enabled, Muelle temporarily disables Windows window transitions for
+While enabled, SoupDock temporarily disables Windows window transitions for
 tracked windows so its minimize animation can run; those transitions are
-restored when Muelle exits.
+restored when SoupDock exits.
 
 ## Install
 
-**[Download Muelle-Setup.exe](https://github.com/crafter-station/Muelle/releases/latest/download/Muelle-Setup.exe)**
-(Windows 10 version 1903 or later, or Windows 11; 64-bit) or pick a version from
-[Releases](https://github.com/crafter-station/Muelle/releases).
+**[Download SoupDock-Setup.exe](https://github.com/chicknsoup/soupdock/releases/latest/download/SoupDock-Setup.exe)**
+(Windows 10 version 1903 or later, or Windows 11; 64-bit) or pick a version
+(including the portable ZIP) from
+[Releases](https://github.com/chicknsoup/soupdock/releases).
 
-1. Run `Muelle-Setup.exe`. It installs for your user only: no administrator
+### Installer (recommended)
+
+1. Run `SoupDock-Setup.exe`. It installs for your user only: no administrator
    rights, no wizard, about two seconds.
-2. Muelle is new, so Windows SmartScreen may not recognize it yet and say it
-   protected your PC. Choose **More info → Run anyway**. See the
-   [code-signing policy](https://muelle.crafter.run/code-signing-policy).
-3. Open **Muelle** from the Start menu, then choose **Dock** to
-   personalize the dock and top menu bar.
+2. Since builds are currently unsigned, Windows SmartScreen may show a warning.
+   Choose **More info → Run anyway**.
+3. Open **SoupDock** from the Start menu (or right-click the dock → **SoupDock
+   Settings…**) to personalize the dock, menu bar, search, and widgets.
+
+### Portable
+
+Download `SoupDock_<version>_x64-portable.zip` from
+[Releases](https://github.com/chicknsoup/soupdock/releases), extract both
+`soupdock.exe` and `soupdock-cfg.exe` into the same folder, and run
+`soupdock.exe`.
 
 ## Try it on Windows
 
@@ -133,15 +160,15 @@ restored when Muelle exits.
 From the repository root:
 
 ```powershell
-cargo run -p muelle
+cargo run -p muelle --bin soupdock
 ```
 
 The dock hides the taskbar while it is running. Press **Ctrl+C** in the
-terminal to exit; Muelle should restore the taskbar automatically. If you need
+terminal to exit; SoupDock restores the taskbar automatically. If you need
 to restore it manually:
 
 ```powershell
-cargo run -p muelle -- --restore
+cargo run -p muelle --bin soupdock -- --restore
 ```
 
 ### Run Settings
@@ -164,49 +191,62 @@ From the repository root:
 
 ```powershell
 cargo fmt --all -- --check
-cargo test --workspace --locked
+cargo clippy --workspace --exclude spikes --all-targets -- -D warnings
+cargo test --workspace --exclude spikes --locked
 ```
 
-To build the Settings frontend:
+To build and test the Settings frontend:
 
 ```powershell
 cd apps\settings
+pnpm test
 pnpm build
+```
+
+To build optimized binaries locally into `dist/` (`soupdock.exe` and
+`soupdock-cfg.exe`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-fast.ps1
+```
+
+To build the NSIS installer locally (`SoupDock_<version>_x64-setup.exe`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1
 ```
 
 ## Project layout
 
 | Path | Purpose |
 |---|---|
-| `apps/dock` | Native Windows dock |
-| `apps/settings` | Tauri desktop settings app |
+| `apps/dock` | Native Windows dock, menu bar, and desktop widgets (`soupdock.exe`) |
+| `apps/settings` | Tauri desktop settings app (`soupdock-cfg.exe`) |
 | `crates/muelle-core` | Platform-independent layout and animation logic |
 | `crates/muelle-shell` | Windows shell integration |
 | `crates/muelle-config` | Shared settings and persistence |
-| `crates/muelle-search` | Search window, run by the dock as a process of its own |
-| `muelle` | Astro website |
+| `crates/muelle-search` | Search window (Windows Search + Everything IPC), run by the dock as a process of its own |
+| `crates/muelle-weather` | Weather forecast client and formatting |
 
 ## Privacy
 
-Muelle collects no data, has no telemetry and never sends anything to the
+SoupDock collects no data, has no telemetry and never sends anything to the
 project. Its network features are optional:
 
 - **Updates:** Settings asks GitHub Releases for a newer version when it
   opens, and once a day, a couple of minutes after you turn on the computer,
-  Muelle does the same in the background and installs what it finds. Turn off
-  the installing in Settings → System
-  → *Install updates automatically*, or everything with *Check for updates
-  automatically*.
-- **AI provider usage:** while a supported client is running, Muelle reads its
+  SoupDock does the same in the background and installs what it finds. Turn off
+  the installing in Settings → System → *Install updates automatically*, or
+  everything with *Check for updates automatically*.
+- **AI provider usage:** while a supported client is running, SoupDock reads its
   existing local sign-in and asks that provider for available plan limits
   every five minutes while visible, or when you press Refresh. For Gemini CLI
   and Antigravity, Gemini Pro and Flash quotas are shown separately when
   available; Antigravity is queried through its local service. Credentials stay
-  in memory and are never stored by Muelle. For Z.ai Coding Plan, Muelle reads
-  the key from OpenCode's local `auth.json` or `ZAI_API_KEY` /
+  in memory and are never stored by SoupDock. For Z.ai Coding Plan, SoupDock
+  reads the key from OpenCode's local `auth.json` or `ZAI_API_KEY` /
   `ZHIPU_API_KEY`, then sends it to Z.ai's quota service. Turn usage queries
   off in Settings → Menu bar → *Show AI provider usage*.
-
 - **Weather:** when enabled, approximate Windows coordinates are sent to
   Open-Meteo for a cached forecast (every 30 minutes while visible, or 60 in
   energy saver). Settings resolves the current device's city through
@@ -224,7 +264,5 @@ Automatic city names: [BigDataCloud](https://www.bigdatacloud.com/docs/free-api/
 
 Search happens on your PC: what you type is not sent anywhere, and a web search
 opens your browser only when you choose that result. What you open from it is
-remembered in `%APPDATA%\Muelle\search-history.tsv` to rank it higher; turn that
-off, or clear it, in Settings → Search.
-
-Details: [muelle.crafter.run/privacy](https://muelle.crafter.run/privacy).
+remembered in `%APPDATA%\SoupDock\search-history.tsv` to rank it higher; turn
+that off, or clear it, in Settings → Search.
