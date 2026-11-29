@@ -36,10 +36,10 @@ use windows::{
                 EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND,
                 FindWindowW, GetMessageW, IDC_ARROW, KillTimer, LoadCursorW, MSG, PM_REMOVE,
                 PeekMessageW, PostMessageW, RegisterClassW, RegisterShellHookWindow,
-                RegisterWindowMessageW, SetTimer, WINDOW_EX_STYLE, WINEVENT_OUTOFCONTEXT,
-                WINEVENT_SKIPOWNPROCESS, WM_CLOSE, WM_QUIT, WNDCLASSW, WS_EX_LAYERED,
-                WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-                WS_EX_TRANSPARENT, WS_POPUP,
+                RegisterWindowMessageW, SetTimer, TranslateMessage, WINDOW_EX_STYLE,
+                WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_CLOSE, WM_QUIT, WNDCLASSW,
+                WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+                WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
             },
         },
     },
@@ -127,6 +127,7 @@ pub(super) fn message_loop() {
                     if msg.message == WM_QUIT {
                         return;
                     }
+                    let _ = TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                 }
                 with_app_then("animación", App::tick);
@@ -140,6 +141,7 @@ pub(super) fn message_loop() {
                     }
                     return;
                 }
+                let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
         }
@@ -281,6 +283,10 @@ pub fn run() -> Result<()> {
             tray_menu: None,
             pinned_tray_lingering: None,
             calendar: None,
+            start_menu: None,
+            start_menu_catalog: Vec::new(),
+            start_menu_win_pinned: Vec::new(),
+            start_menu_catalog_loading: false,
             widgets: None,
             win_d_hook: 0,
             win_d_batch: Vec::new(),

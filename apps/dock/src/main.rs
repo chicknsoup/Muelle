@@ -37,6 +37,7 @@ mod recovery;
 mod scene;
 mod search_worker;
 mod shell_work;
+mod start_menu;
 mod strings;
 mod thumbnails;
 mod tray_menu;

@@ -72,6 +72,8 @@
   "windowSwitchAnimationHint": "Transição suave ao alternar para uma janela aberta pelo dock.",
   "winDGenie": "Efeito gênio no Win+D",
   "winDGenieHint": "Intercepta Win+D para que mostrar a área de trabalho e restaurar usem o efeito gênio.",
+  "startMenu": "Substituir o menu Iniciar do Windows",
+  "startMenuHint": "Prima a tecla Windows ou o botão Iniciar do Dock para abrir o menu Iniciar flutuante do SoupDock (Shift+Clique abre o do Windows).",
   "menuBar": "Barra de menus",
   "menuBarHint": "Hora, bateria, ajustes rápidos e notificações.",
   "menuBarAutoHide": "Ocultar automaticamente",

@@ -228,6 +228,18 @@ impl Gfx {
         Ok(self.compositor.CreateSurfaceBrushWithSurface(&surface)?)
     }
 
+    /// Public escape hatch for custom Direct2D/DirectWrite panels (e.g. Start Menu)
+    /// that paint onto a single composition surface over a glass backdrop.
+    pub fn draw_custom(
+        &self,
+        width: u32,
+        height: u32,
+        paint: impl FnOnce(&ID2D1DeviceContext, &IDWriteFactory) -> Result<()>,
+    ) -> Result<CompositionSurfaceBrush> {
+        let dwrite = &self.dwrite;
+        self.draw(width, height, |dc| paint(dc, dwrite))
+    }
+
     fn draw_surface(
         &self,
         width: u32,

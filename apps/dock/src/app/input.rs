@@ -329,7 +329,16 @@ impl App {
                 }
                 None
             }
-            Role::Start => Some(Outside::OpenStart),
+            Role::Start => {
+                // SAFETY: Read-only keyboard state query.
+                let shift = unsafe { GetKeyState(i32::from(VK_SHIFT.0)) < 0 };
+                if self.config.start_menu && !shift {
+                    self.toggle_start_menu()?;
+                    None
+                } else {
+                    Some(Outside::OpenStart)
+                }
+            }
             Role::Window => window_of(&id).and_then(|hwnd| self.activating(vec![hwnd])),
             Role::Shortcuts => self.folder_menu(id)?,
             Role::Folder | Role::Trash => Some(Outside::Open(id)),

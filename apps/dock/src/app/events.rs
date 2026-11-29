@@ -1,28 +1,34 @@
 //! Win32 callbacks and popup/OLE entry points forwarding into the UI state.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, AtomicU32, Ordering},
+};
 
 use anyhow::Result;
-use muelle_shell::{launcher, power, taskbar, tracker};
+use muelle_shell::{apps_catalog, launcher, power, taskbar, tracker};
 use windows::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
-    System::Ole::DROPEFFECT,
+    System::{Ole::DROPEFFECT, Threading::GetCurrentThreadId},
     UI::{
         Accessibility::HWINEVENTHOOK,
         Input::KeyboardAndMouse::{
-            GetAsyncKeyState, GetCapture, KEYEVENTF_KEYUP, VK_CONTROL, VK_D, VK_LWIN, VK_MENU,
+            GetAsyncKeyState, GetCapture, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_CONTROL, VK_D,
+            VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL, VK_RMENU, VK_RSHIFT,
             VK_RWIN, VK_SHIFT, keybd_event,
         },
         WindowsAndMessaging::{
             CallNextHookEx, DefWindowProcW, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_LOCATIONCHANGE,
             EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
-            EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND, HMENU, KBDLLHOOKSTRUCT,
-            KillTimer, MA_ACTIVATE, MA_NOACTIVATE, OBJID_WINDOW, PostMessageW, PostQuitMessage,
-            SPI_SETDESKWALLPAPER, SetTimer, WM_CAPTURECHANGED, WM_DESTROY, WM_DISPLAYCHANGE,
-            WM_DPICHANGED, WM_DWMCOLORIZATIONCOLORCHANGED, WM_HOTKEY, WM_INITMENUPOPUP, WM_KEYDOWN,
-            WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE,
-            WM_MOUSEMOVE, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_SYSKEYDOWN, WM_THEMECHANGED, WM_TIMER,
-            WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+            EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND, GetMessageW, HMENU,
+            KBDLLHOOKSTRUCT, KillTimer, MA_ACTIVATE, MA_NOACTIVATE, MSG, OBJID_WINDOW,
+            PostMessageW, PostQuitMessage, PostThreadMessageW, SPI_SETDESKWALLPAPER, SetTimer,
+            SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_CAPTURECHANGED, WM_DESTROY,
+            WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DWMCOLORIZATIONCOLORCHANGED, WM_HOTKEY,
+            WM_INITMENUPOPUP, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
+            WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_QUIT, WM_RBUTTONUP, WM_SETTINGCHANGE,
+            WM_SYSKEYDOWN, WM_SYSKEYUP, WM_THEMECHANGED, WM_TIMER, WM_WTSSESSION_CHANGE,
+            WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
         },
     },
 };
@@ -40,10 +46,11 @@ use super::{
     HSHELL_WINDOWDESTROYED, LAST_FRONT, LEAVE_TIMER, MASCOT_TIMER, Outside,
     PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC, PBT_POWERSETTINGCHANGE, PINS_CHANGED,
     PINS_DELAY_MS, PINS_TIMER, PREPARE_MINIMIZE, PREVIEW_TIMER, REFRESH_DELAY_MS, REFRESH_TIMER,
-    SHELL_HOOK, SPI_SETWORKAREA, SPRING_TIMER, SWITCHER_TIMER, SYNC_DELAY_MS, SYNC_TIMER,
-    TASKBAR_CREATED, TASKBAR_DELAY_MS, TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN, TASKBAR_TIMER,
-    TRIM_TIMER, UPDATE_TIMER, WELCOME_TIMER, WIDGET_HOTKEY_ID, WIDGET_MEDIA_CHANGED,
-    WIDGET_TICK_TIMER, WIN_D_PRESSED, WM_MOUSELEAVE, WM_POWERBROADCAST,
+    SHELL_HOOK, SPI_SETWORKAREA, SPRING_TIMER, START_MENU_CATALOG_READY, START_MENU_TOGGLE,
+    SWITCHER_TIMER, SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED, TASKBAR_DELAY_MS,
+    TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN, TASKBAR_TIMER, TRIM_TIMER, UPDATE_TIMER, WELCOME_TIMER,
+    WIDGET_HOTKEY_ID, WIDGET_MEDIA_CHANGED, WIDGET_TICK_TIMER, WIN_D_PRESSED, WM_MOUSELEAVE,
+    WM_POWERBROADCAST,
     feedback::query_bin_in_background,
     lifecycle::{is_tracked, main_window},
     with_app, with_app_then,
@@ -821,35 +828,587 @@ pub fn widget_dismiss_overlay() {
     });
 }
 
-/// Optional low-level keyboard hook installed only while `win_d_genie` is enabled.
-/// Intercepts `Win+D` so Muelle can run the Genie effect before windows hide or restore.
+/// Harmless unassigned virtual key injected before releasing a lone `Win` tap
+/// (or a swallowed `Win+<key>` combo) so Windows does not open its Start Menu.
+const VK_MASK: u8 = 0xE8;
+const LLKHF_INJECTED: u32 = 0x10;
+
+static HOOK_WIN_D: AtomicBool = AtomicBool::new(false);
+static HOOK_START_MENU: AtomicBool = AtomicBool::new(false);
+static HOOK_FULLSCREEN: AtomicBool = AtomicBool::new(false);
+static HOOK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
+static HOOK_THREAD_HANDLE: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
+static WIN_KEY_STATE: Mutex<WinKeyState> = Mutex::new(WinKeyState::new());
+
+pub(super) fn set_keyboard_hook_flags(win_d: bool, start_menu: bool, fullscreen: bool) {
+    HOOK_WIN_D.store(win_d, Ordering::Relaxed);
+    HOOK_START_MENU.store(start_menu, Ordering::Relaxed);
+    HOOK_FULLSCREEN.store(fullscreen, Ordering::Relaxed);
+}
+
+pub(super) fn set_keyboard_hook_fullscreen(fullscreen: bool) {
+    HOOK_FULLSCREEN.store(fullscreen, Ordering::Relaxed);
+}
+
+pub(super) fn start_keyboard_hook_thread() {
+    let Ok(mut guard) = HOOK_THREAD_HANDLE.lock() else {
+        return;
+    };
+    if guard.is_some() {
+        return;
+    }
+    let (tx, rx) = std::sync::mpsc::sync_channel::<u32>(1);
+    if let Ok(handle) = std::thread::Builder::new()
+        .name("soupdock-kb-hook".into())
+        .spawn(move || {
+            // SAFETY: Standard Win32 thread ID query and `WH_KEYBOARD_LL` loop.
+            unsafe {
+                let tid = GetCurrentThreadId();
+                HOOK_THREAD_ID.store(tid, Ordering::Release);
+                let hook =
+                    SetWindowsHookExW(WH_KEYBOARD_LL, Some(low_level_keyboard_proc), None, 0);
+                let _ = tx.send(tid);
+                if let Ok(hook) = hook {
+                    let mut msg = MSG::default();
+                    while GetMessageW(&mut msg, None, 0, 0).as_bool() {}
+                    let _ = UnhookWindowsHookEx(hook);
+                }
+                HOOK_THREAD_ID.store(0, Ordering::Release);
+            }
+        })
+    {
+        let _ = rx.recv_timeout(std::time::Duration::from_millis(500));
+        *guard = Some(handle);
+    }
+}
+
+pub(super) fn stop_keyboard_hook_thread() {
+    let tid = HOOK_THREAD_ID.swap(0, Ordering::AcqRel);
+    if tid != 0 {
+        // SAFETY: Signals the dedicated hook thread's `GetMessageW` loop to exit.
+        unsafe {
+            let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0));
+        }
+    }
+    if let Ok(mut guard) = HOOK_THREAD_HANDLE.lock()
+        && let Some(handle) = guard.take()
+    {
+        let _ = handle.join();
+    }
+    if let Ok(mut state) = WIN_KEY_STATE.lock() {
+        *state = WinKeyState::new();
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WinKeyAction {
+    Pass,
+    Swallow,
+    MaskAndPass,
+    MaskAndToggleStart,
+    TriggerWinD,
+    UnholdWinAndPass(u8),
+}
+
+#[derive(Clone, Copy, Debug)]
+struct WinKeyState {
+    win_down: bool,
+    other_key: bool,
+    held: bool,
+    held_vk: u8,
+    swallowed_combo: bool,
+    ctrl: bool,
+    alt: bool,
+    shift: bool,
+}
+
+impl WinKeyState {
+    const fn new() -> Self {
+        Self {
+            win_down: false,
+            other_key: false,
+            held: false,
+            held_vk: 0,
+            swallowed_combo: false,
+            ctrl: false,
+            alt: false,
+            shift: false,
+        }
+    }
+
+    fn is_modifier(vk: u32) -> bool {
+        matches!(
+            vk as u16,
+            x if x == VK_SHIFT.0
+                || x == VK_CONTROL.0
+                || x == VK_MENU.0
+                || x == VK_LSHIFT.0
+                || x == VK_RSHIFT.0
+                || x == VK_LCONTROL.0
+                || x == VK_RCONTROL.0
+                || x == VK_LMENU.0
+                || x == VK_RMENU.0
+        )
+    }
+
+    fn track_modifier(&mut self, vk: u32, down: bool, up: bool) {
+        let v = vk as u16;
+        if v == VK_CONTROL.0 || v == VK_LCONTROL.0 || v == VK_RCONTROL.0 {
+            if down {
+                self.ctrl = true;
+            } else if up {
+                self.ctrl = false;
+            }
+        } else if v == VK_MENU.0 || v == VK_LMENU.0 || v == VK_RMENU.0 {
+            if down {
+                self.alt = true;
+            } else if up {
+                self.alt = false;
+            }
+        } else if v == VK_SHIFT.0 || v == VK_LSHIFT.0 || v == VK_RSHIFT.0 {
+            if down {
+                self.shift = true;
+            } else if up {
+                self.shift = false;
+            }
+        }
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Pure state transition for low-level key events"
+    )]
+    fn handle(
+        &mut self,
+        vk: u32,
+        down: bool,
+        up: bool,
+        injected: bool,
+        want_win_d: bool,
+        want_start_menu: bool,
+        fullscreen: bool,
+        async_mods: (bool, bool, bool),
+    ) -> WinKeyAction {
+        if injected {
+            return WinKeyAction::Pass;
+        }
+        self.track_modifier(vk, down, up);
+        let is_win = vk == u32::from(VK_LWIN.0) || vk == u32::from(VK_RWIN.0);
+        if is_win {
+            if down {
+                if !self.win_down {
+                    self.win_down = true;
+                    self.other_key = false;
+                    self.swallowed_combo = false;
+                    self.ctrl = async_mods.0;
+                    self.alt = async_mods.1;
+                    self.shift = async_mods.2;
+                    self.held_vk = vk as u8;
+                    self.held = want_start_menu && fullscreen;
+                }
+                return if self.held {
+                    WinKeyAction::Swallow
+                } else {
+                    WinKeyAction::Pass
+                };
+            }
+            if up && self.win_down {
+                self.win_down = false;
+                if self.held {
+                    self.held = false;
+                    return WinKeyAction::Swallow;
+                }
+                if !self.other_key {
+                    if want_start_menu {
+                        return WinKeyAction::MaskAndToggleStart;
+                    }
+                    return WinKeyAction::Pass;
+                }
+                if self.swallowed_combo {
+                    self.swallowed_combo = false;
+                    return WinKeyAction::MaskAndPass;
+                }
+            }
+            return WinKeyAction::Pass;
+        }
+
+        if !down || Self::is_modifier(vk) {
+            return WinKeyAction::Pass;
+        }
+
+        if self.win_down {
+            self.other_key = true;
+            let other_mod =
+                self.ctrl || self.alt || self.shift || async_mods.0 || async_mods.1 || async_mods.2;
+            if want_win_d && vk == u32::from(VK_D.0) && !other_mod && !self.held {
+                self.swallowed_combo = true;
+                return WinKeyAction::TriggerWinD;
+            }
+            if self.held {
+                self.held = false;
+                return WinKeyAction::UnholdWinAndPass(self.held_vk);
+            }
+        }
+        WinKeyAction::Pass
+    }
+}
+
+type CatalogLoadResult = (Vec<apps_catalog::AppCatalogEntry>, Vec<String>);
+static START_MENU_CATALOG_RESULT: Mutex<Option<CatalogLoadResult>> = Mutex::new(None);
+
+pub fn on_start_menu_message(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) {
+    use crate::start_menu::{StartMenu, StartMenuAction};
+    enum PendingPopup {
+        App {
+            gfx: crate::gfx::Gfx,
+            look: crate::appearance::Look,
+            items: Vec<crate::menu::MenuItem>,
+            entry: apps_catalog::AppCatalogEntry,
+            cursor: POINT,
+        },
+        Power {
+            gfx: crate::gfx::Gfx,
+            look: crate::appearance::Look,
+            items: Vec<crate::menu::MenuItem>,
+            cursor: POINT,
+        },
+    }
+    let mut pending_popup: Option<PendingPopup> = None;
+    with_app_then("menú inicio", |app| {
+        let action = {
+            let Some(menu) = &mut app.start_menu else {
+                return Ok(None);
+            };
+            if menu.hwnd() != hwnd {
+                return Ok(None);
+            }
+            menu.handle_message(&app.gfx, msg, w, l)?
+        };
+        let Some(action) = action else {
+            return Ok(None);
+        };
+        match action {
+            StartMenuAction::ShowAppMenu { entry, cursor } => {
+                if let Some(menu) = &app.start_menu {
+                    pending_popup = Some(PendingPopup::App {
+                        gfx: app.gfx.clone(),
+                        look: menu.look(),
+                        items: menu.app_menu_items(&entry),
+                        entry,
+                        cursor,
+                    });
+                }
+                Ok(None)
+            }
+            StartMenuAction::ShowPowerMenu { cursor } => {
+                if let Some(menu) = &app.start_menu {
+                    pending_popup = Some(PendingPopup::Power {
+                        gfx: app.gfx.clone(),
+                        look: menu.look(),
+                        items: StartMenu::power_menu_items(),
+                        cursor,
+                    });
+                }
+                Ok(None)
+            }
+            other => app.handle_start_menu_action(other),
+        }
+    });
+
+    if let Some(popup) = pending_popup {
+        let resolved = match popup {
+            PendingPopup::App {
+                gfx,
+                look,
+                items,
+                entry,
+                cursor,
+            } => {
+                let choice = crate::menu::show_below(&gfx, hwnd, &items, cursor, look);
+                StartMenu::resolve_app_menu_choice(&entry, choice)
+            }
+            PendingPopup::Power {
+                gfx,
+                look,
+                items,
+                cursor,
+            } => {
+                let choice = crate::menu::show_below(&gfx, hwnd, &items, cursor, look);
+                StartMenu::resolve_power_menu_choice(choice)
+            }
+        };
+        with_app_then("menú inicio", |app| {
+            if let Some(menu) = &mut app.start_menu {
+                menu.set_menu_open(false);
+            }
+            if let Some(action) = resolved {
+                app.handle_start_menu_action(action)
+            } else {
+                Ok(None)
+            }
+        });
+    }
+}
+
+impl App {
+    pub(super) fn toggle_start_menu(&mut self) -> Result<()> {
+        if self.start_menu.is_some() {
+            self.start_menu = None;
+            return Ok(());
+        }
+        // Kick off background catalog enumeration once if not loaded yet.
+        if self.start_menu_catalog.is_empty() && !self.start_menu_catalog_loading {
+            self.start_menu_catalog_loading = true;
+            let _ = std::thread::Builder::new()
+                .name("soupdock-apps-catalog".into())
+                .spawn(|| {
+                    let mut apps = apps_catalog::enumerate_apps();
+                    let win_pinned = apps_catalog::windows_start_pinned();
+                    // Add portable / direct `.exe` entries pinned in Windows 11 Start Menu
+                    // that are not present in `shell:AppsFolder`.
+                    for id in &win_pinned {
+                        let exists = apps.iter().any(|e| {
+                            e.aumid.eq_ignore_ascii_case(id)
+                                || e.exe_path
+                                    .as_deref()
+                                    .is_some_and(|p| p.eq_ignore_ascii_case(id))
+                        });
+                        if !exists && id.to_ascii_lowercase().ends_with(".exe") {
+                            let path = std::path::Path::new(id);
+                            if path.exists()
+                                && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+                            {
+                                apps.push(apps_catalog::AppCatalogEntry {
+                                    name: stem.to_owned(),
+                                    aumid: id.clone(),
+                                    target: id.clone(),
+                                    exe_path: Some(id.clone()),
+                                });
+                            }
+                        }
+                    }
+                    if let Ok(mut slot) = START_MENU_CATALOG_RESULT.lock() {
+                        *slot = Some((apps, win_pinned));
+                    }
+                    // SAFETY: Posts notification to the dock's message window.
+                    unsafe {
+                        let _ = PostMessageW(
+                            Some(main_window()),
+                            START_MENU_CATALOG_READY,
+                            WPARAM(0),
+                            LPARAM(0),
+                        );
+                    }
+                });
+        }
+        let Some(stage) = self.stage.as_ref() else {
+            return Ok(());
+        };
+        let screen = stage.key.screen;
+        let work_area = windows::Win32::Foundation::RECT {
+            top: screen.top + stage.key.top_inset,
+            ..screen
+        };
+        let scale = stage.key.scale;
+        let dock_thickness = ((self.config.icon_size as f32 + 28.0) * scale).round() as i32;
+        let menu = crate::start_menu::StartMenu::open(
+            &self.gfx,
+            stage.key.look,
+            screen,
+            work_area,
+            stage.key.edge,
+            dock_thickness,
+            scale,
+            self.start_menu_catalog.clone(),
+            self.config.start_menu_pinned.clone(),
+            self.start_menu_win_pinned.clone(),
+            self.config.pinned.clone(),
+        )?;
+        self.start_menu = Some(menu);
+        Ok(())
+    }
+
+    fn on_start_menu_catalog_ready(&mut self) -> Result<()> {
+        self.start_menu_catalog_loading = false;
+        let loaded = START_MENU_CATALOG_RESULT
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take());
+        if let Some((catalog, win_pinned)) = loaded {
+            self.start_menu_catalog = catalog.clone();
+            self.start_menu_win_pinned = win_pinned.clone();
+            if let Some(menu) = &mut self.start_menu {
+                menu.set_catalog(&self.gfx, catalog, win_pinned)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn handle_start_menu_action(
+        &mut self,
+        action: crate::start_menu::StartMenuAction,
+    ) -> Result<Option<Outside>> {
+        use crate::start_menu::StartMenuAction;
+        match action {
+            StartMenuAction::Close => {
+                self.start_menu = None;
+                Ok(None)
+            }
+            StartMenuAction::Launch(target) => {
+                self.start_menu = None;
+                Ok(Some(Outside::Open(target)))
+            }
+            StartMenuAction::LaunchAdmin(target) => {
+                self.start_menu = None;
+                Ok(Some(Outside::OpenAsAdmin(target)))
+            }
+            StartMenuAction::Reveal(path) => {
+                self.start_menu = None;
+                Ok(Some(Outside::Reveal(path)))
+            }
+            StartMenuAction::TogglePin(aumid) => {
+                if self.config.start_menu_pinned.is_empty()
+                    && let Some(menu) = &self.start_menu
+                {
+                    self.config.start_menu_pinned = menu.effective_pinned_aumids();
+                }
+                if let Some(pos) = self
+                    .config
+                    .start_menu_pinned
+                    .iter()
+                    .position(|p| p.eq_ignore_ascii_case(&aumid))
+                {
+                    self.config.start_menu_pinned.remove(pos);
+                } else {
+                    self.config.start_menu_pinned.push(aumid);
+                }
+                super::preferences::save_settings(&self.roster, &self.config);
+                if let Some(menu) = &mut self.start_menu {
+                    menu.set_pinned(&self.gfx, self.config.start_menu_pinned.clone())?;
+                }
+                Ok(None)
+            }
+            StartMenuAction::OpenSettings => {
+                self.start_menu = None;
+                Ok(Some(Outside::OpenSettings))
+            }
+            StartMenuAction::Lock => {
+                self.start_menu = None;
+                let _ = muelle_shell::session::lock();
+                Ok(None)
+            }
+            StartMenuAction::Sleep => {
+                self.start_menu = None;
+                let _ = muelle_shell::session::sleep();
+                Ok(None)
+            }
+            StartMenuAction::SignOut => {
+                self.start_menu = None;
+                let _ = muelle_shell::session::sign_out();
+                Ok(None)
+            }
+            StartMenuAction::Restart => {
+                self.start_menu = None;
+                let _ = muelle_shell::session::restart();
+                Ok(None)
+            }
+            StartMenuAction::ShutDown => {
+                self.start_menu = None;
+                let _ = muelle_shell::session::shut_down();
+                Ok(None)
+            }
+            StartMenuAction::ShowAppMenu { .. } | StartMenuAction::ShowPowerMenu { .. } => Ok(None),
+        }
+    }
+}
+
+/// Low-level keyboard hook running on a dedicated lightweight thread when
+/// either `win_d_genie` or `start_menu` is enabled.
 pub(super) unsafe extern "system" fn low_level_keyboard_proc(
     code: i32,
     w: WPARAM,
     l: LPARAM,
 ) -> LRESULT {
-    if code >= 0 && (w.0 as u32 == WM_KEYDOWN || w.0 as u32 == WM_SYSKEYDOWN) && l.0 != 0 {
-        // SAFETY: `l` points to a valid `KBDLLHOOKSTRUCT` during `WH_KEYBOARD_LL`.
-        let kb = unsafe { &*(l.0 as *const KBDLLHOOKSTRUCT) };
-        if kb.vkCode == u32::from(VK_D.0) {
+    if code >= 0 && l.0 != 0 {
+        let msg = w.0 as u32;
+        let down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+        let up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+        if down || up {
+            // SAFETY: `l` points to a valid `KBDLLHOOKSTRUCT` during `WH_KEYBOARD_LL`.
+            let kb = unsafe { &*(l.0 as *const KBDLLHOOKSTRUCT) };
+            let injected = (kb.flags.0 & LLKHF_INJECTED) != 0;
+            let want_win_d = HOOK_WIN_D.load(Ordering::Relaxed);
+            let want_start_menu = HOOK_START_MENU.load(Ordering::Relaxed);
+            let is_win_down =
+                down && (kb.vkCode == u32::from(VK_LWIN.0) || kb.vkCode == u32::from(VK_RWIN.0));
+            let fullscreen = if is_win_down && want_start_menu {
+                HOOK_FULLSCREEN.load(Ordering::Relaxed)
+                    || apps_catalog::is_fullscreen_notification_state()
+            } else {
+                HOOK_FULLSCREEN.load(Ordering::Relaxed)
+            };
             // SAFETY: Read-only modifier key queries.
-            let win_down = unsafe {
-                GetAsyncKeyState(i32::from(VK_LWIN.0)) < 0
-                    || GetAsyncKeyState(i32::from(VK_RWIN.0)) < 0
+            let async_mods = unsafe {
+                (
+                    GetAsyncKeyState(i32::from(VK_CONTROL.0)) < 0,
+                    GetAsyncKeyState(i32::from(VK_MENU.0)) < 0,
+                    GetAsyncKeyState(i32::from(VK_SHIFT.0)) < 0,
+                )
             };
-            let other_mod = unsafe {
-                GetAsyncKeyState(i32::from(VK_CONTROL.0)) < 0
-                    || GetAsyncKeyState(i32::from(VK_MENU.0)) < 0
-                    || GetAsyncKeyState(i32::from(VK_SHIFT.0)) < 0
-            };
-            if win_down && !other_mod {
-                // Send harmless mask key-up so releasing Win does not open the Start menu.
-                // SAFETY: Synthetic unassigned VK (0xFF) key-up event.
-                unsafe {
-                    keybd_event(0xFF, 0, KEYEVENTF_KEYUP, 0);
-                    let _ = PostMessageW(Some(main_window()), WIN_D_PRESSED, WPARAM(0), LPARAM(0));
+            let action = WIN_KEY_STATE
+                .lock()
+                .map(|mut state| {
+                    state.handle(
+                        kb.vkCode,
+                        down,
+                        up,
+                        injected,
+                        want_win_d,
+                        want_start_menu,
+                        fullscreen,
+                        async_mods,
+                    )
+                })
+                .unwrap_or(WinKeyAction::Pass);
+            match action {
+                WinKeyAction::Pass => {}
+                WinKeyAction::Swallow => return LRESULT(1),
+                WinKeyAction::MaskAndPass => {
+                    // SAFETY: Synthetic unassigned VK (0xE8) suppresses the native Start Menu.
+                    unsafe {
+                        keybd_event(VK_MASK, 0, KEYBD_EVENT_FLAGS(0), 0);
+                        keybd_event(VK_MASK, 0, KEYEVENTF_KEYUP, 0);
+                    }
                 }
-                return LRESULT(1);
+                WinKeyAction::MaskAndToggleStart => {
+                    // SAFETY: Synthetic unassigned VK (0xE8) suppresses the native Start Menu.
+                    unsafe {
+                        keybd_event(VK_MASK, 0, KEYBD_EVENT_FLAGS(0), 0);
+                        keybd_event(VK_MASK, 0, KEYEVENTF_KEYUP, 0);
+                        let _ = PostMessageW(
+                            Some(main_window()),
+                            START_MENU_TOGGLE,
+                            WPARAM(0),
+                            LPARAM(0),
+                        );
+                    }
+                }
+                WinKeyAction::TriggerWinD => {
+                    // SAFETY: Suppress Start Menu on Win release and notify UI thread.
+                    unsafe {
+                        keybd_event(VK_MASK, 0, KEYBD_EVENT_FLAGS(0), 0);
+                        keybd_event(VK_MASK, 0, KEYEVENTF_KEYUP, 0);
+                        let _ =
+                            PostMessageW(Some(main_window()), WIN_D_PRESSED, WPARAM(0), LPARAM(0));
+                    }
+                    return LRESULT(1);
+                }
+                WinKeyAction::UnholdWinAndPass(vk) => {
+                    // SAFETY: Re-emit the held Win key so a Win+<key> shortcut in fullscreen works.
+                    unsafe {
+                        keybd_event(vk, 0, KEYBD_EVENT_FLAGS(0), 0);
+                    }
+                }
             }
         }
     }
@@ -1065,6 +1624,8 @@ pub(super) unsafe extern "system" fn wndproc(
             });
         }
         WIN_D_PRESSED => with_app_then("Win+D", App::on_win_d),
+        START_MENU_TOGGLE => with_app("menú inicio", App::toggle_start_menu),
+        START_MENU_CATALOG_READY => with_app("catálogo inicio", App::on_start_menu_catalog_ready),
         WM_TIMER if w.0 == WELCOME_TIMER => with_app("bienvenida", App::welcome),
         WM_TIMER if w.0 == BREAK_TIMER => with_app("descanso", App::break_tick),
         // Unlocked: maybe the first time today (see `App::welcome`).
@@ -1206,6 +1767,7 @@ pub(super) unsafe extern "system" fn wndproc(
         // A folder's submenu in the shortcuts folder's menu is about to open.
         WM_INITMENUPOPUP if folder_menu::init_popup(HMENU(w.0 as *mut _)) => {}
         WM_DESTROY => {
+            stop_keyboard_hook_thread();
             unsafe { PostQuitMessage(0) };
         }
         _ if SHELL_HOOK.get() == Some(&msg) => match w.0 {
@@ -1324,5 +1886,76 @@ mod backdrop_tests {
         }
         assert!(!BACKDROP_PENDING.load(Ordering::Relaxed));
         Ok(())
+    }
+
+    #[test]
+    fn win_key_state_toggles_start_on_lone_tap_and_preserves_combos() {
+        let mut st = WinKeyState::new();
+        let lwin = u32::from(VK_LWIN.0);
+        let vk_e = u32::from(b'E');
+        let vk_d = u32::from(VK_D.0);
+        let no_mods = (false, false, false);
+
+        // Lone Win tap -> toggles Start Menu with VK_MASK
+        assert_eq!(
+            st.handle(lwin, true, false, false, true, true, false, no_mods),
+            WinKeyAction::Pass
+        );
+        assert_eq!(
+            st.handle(lwin, false, true, false, true, true, false, no_mods),
+            WinKeyAction::MaskAndToggleStart
+        );
+
+        // Win+E -> passes through without opening Start Menu
+        assert_eq!(
+            st.handle(lwin, true, false, false, true, true, false, no_mods),
+            WinKeyAction::Pass
+        );
+        assert_eq!(
+            st.handle(vk_e, true, false, false, true, true, false, no_mods),
+            WinKeyAction::Pass
+        );
+        assert_eq!(
+            st.handle(lwin, false, true, false, true, true, false, no_mods),
+            WinKeyAction::Pass
+        );
+
+        // Win+D with win_d_genie -> triggers Win+D and masks Win release
+        assert_eq!(
+            st.handle(lwin, true, false, false, true, true, false, no_mods),
+            WinKeyAction::Pass
+        );
+        assert_eq!(
+            st.handle(vk_d, true, false, false, true, true, false, no_mods),
+            WinKeyAction::TriggerWinD
+        );
+        assert_eq!(
+            st.handle(lwin, false, true, false, true, true, false, no_mods),
+            WinKeyAction::MaskAndPass
+        );
+
+        // Injected keys are ignored
+        assert_eq!(
+            st.handle(lwin, true, false, true, true, true, false, no_mods),
+            WinKeyAction::Pass
+        );
+
+        // Fullscreen: lone tap is swallowed silently; Win+E unholds Win
+        assert_eq!(
+            st.handle(lwin, true, false, false, true, true, true, no_mods),
+            WinKeyAction::Swallow
+        );
+        assert_eq!(
+            st.handle(lwin, false, true, false, true, true, true, no_mods),
+            WinKeyAction::Swallow
+        );
+        assert_eq!(
+            st.handle(lwin, true, false, false, true, true, true, no_mods),
+            WinKeyAction::Swallow
+        );
+        assert_eq!(
+            st.handle(vk_e, true, false, false, true, true, true, no_mods),
+            WinKeyAction::UnholdWinAndPass(VK_LWIN.0 as u8)
+        );
     }
 }

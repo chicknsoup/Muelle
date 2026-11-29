@@ -791,6 +791,13 @@ export function App() {
                     onChange={(showOtherWorkspaces) => update({ showOtherWorkspaces })}
                   />
                 </Row>
+                <Row label={t.startMenu} hint={t.startMenuHint}>
+                  <Toggle
+                    label={t.startMenu}
+                    checked={config.startMenu ?? false}
+                    onChange={(startMenu) => update({ startMenu })}
+                  />
+                </Row>
               </Card>
             </>
           ) : section === "menubar" ? (

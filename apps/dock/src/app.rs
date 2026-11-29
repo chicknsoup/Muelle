@@ -110,8 +110,8 @@ pub use events::{
     menu_bar_sync_pinned_tray, menu_bar_tick, menu_bar_tray_tick, menu_bar_volume_flush,
     menu_bar_volume_popup_timeout, multi_window_view_dismiss, multi_window_view_middle_click,
     multi_window_view_press, multi_window_view_release, multi_window_view_scroll,
-    multi_window_view_tick, tray_menu_input, tray_menu_tick, widget_context_menu,
-    widget_dismiss_overlay, widget_move, widget_press, widget_release,
+    multi_window_view_tick, on_start_menu_message, tray_menu_input, tray_menu_tick,
+    widget_context_menu, widget_dismiss_overlay, widget_move, widget_press, widget_release,
 };
 pub(crate) use input::primary_button_down;
 pub use lifecycle::{request_quit, run};
@@ -241,6 +241,8 @@ const WIDGET_TICK_MS: u32 = 1000;
 const WIDGET_HOTKEY_ID: i32 = 1;
 const WIDGET_MEDIA_CHANGED: u32 = WM_APP + 41;
 const WIN_D_PRESSED: u32 = WM_APP + 42;
+const START_MENU_TOGGLE: u32 = WM_APP + 43;
+const START_MENU_CATALOG_READY: u32 = WM_APP + 44;
 const EDGE_TIMER: usize = 15;
 /// The charger act at most this often, however many times it is plugged.
 const CHARGING_AGAIN: std::time::Duration = std::time::Duration::from_secs(10 * 60);
@@ -817,6 +819,10 @@ pub(crate) struct App {
     /// Last left-clicked pinned tray icon, for double-click detection.
     pinned_tray_lingering: Option<(String, Instant)>,
     calendar: Option<Calendar>,
+    start_menu: Option<crate::start_menu::StartMenu>,
+    start_menu_catalog: Vec<muelle_shell::apps_catalog::AppCatalogEntry>,
+    start_menu_win_pinned: Vec<String>,
+    start_menu_catalog_loading: bool,
     widgets: Option<crate::widgets::WidgetHost>,
     win_d_hook: isize,
     win_d_batch: Vec<isize>,

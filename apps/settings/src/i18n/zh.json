@@ -72,6 +72,8 @@
   "windowSwitchAnimationHint": "从程序坞切换到已打开的窗口时平滑淡入淡出。",
   "winDGenie": "Win+D 神奇效果",
   "winDGenieHint": "拦截 Win+D，使显示桌面与恢复窗口都播放神奇缩放动画。",
+  "startMenu": "替换 Windows 开始菜单",
+  "startMenuHint": "按 Windows 键或 Dock 开始按钮打开 SoupDock 悬浮开始菜单（Shift+点击可打开原版 Windows 开始菜单；管理员窗口下仍使用原版）。",
   "menuBar": "菜单栏",
   "menuBarHint": "时间、电量、快捷设置和通知。",
   "menuBarAutoHide": "自动隐藏",

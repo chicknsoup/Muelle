@@ -104,6 +104,11 @@ pub struct Config {
     pub window_switch_animation: bool,
     /// Intercept Win+D to play the genie effect on both minimize and restore. Off by default.
     pub win_d_genie: bool,
+    /// Intercept the Windows key and Dock Start button to open SoupDock's
+    /// floating Start Menu popup instead of Windows 11's Start Menu. Off by default.
+    pub start_menu: bool,
+    /// App AUMIDs / targets pinned to SoupDock's Start Menu.
+    pub start_menu_pinned: Vec<String>,
     /// Minimized windows get a live thumbnail in the right section of the
     /// dock. Off by default: they go into their app's icon instead.
     pub show_minimized: bool,
@@ -705,6 +710,8 @@ impl Default for Config {
             genie_speed: GenieSpeed::Fast,
             window_switch_animation: true,
             win_d_genie: false,
+            start_menu: false,
+            start_menu_pinned: Vec::new(),
             show_minimized: false,
             show_other_workspaces: false,
             jump_lists: true,
@@ -1694,6 +1701,26 @@ mod tests {
         assert_eq!(value["menuBarClockSeconds"], true);
         assert_eq!(value["menuBarBatteryPercentage"], true);
         assert_eq!(value["menuBarScrollVolume"], false);
+        assert_eq!(serde_json::from_value::<Config>(value)?, custom);
+        Ok(())
+    }
+
+    #[test]
+    fn start_menu_defaults_and_round_trip() -> Result<(), serde_json::Error> {
+        let missing: Config = serde_json::from_str(r#"{}"#)?;
+        assert!(!missing.start_menu);
+        assert!(missing.start_menu_pinned.is_empty());
+
+        let custom: Config = serde_json::from_str(
+            r#"{"startMenu":true,"startMenuPinned":["Microsoft.VSCode","shell:AppsFolder\\App"]}"#,
+        )?;
+        assert!(custom.start_menu);
+        assert_eq!(
+            custom.start_menu_pinned,
+            vec!["Microsoft.VSCode", "shell:AppsFolder\\App"]
+        );
+        let value = serde_json::to_value(&custom)?;
+        assert_eq!(value["startMenu"], true);
         assert_eq!(serde_json::from_value::<Config>(value)?, custom);
         Ok(())
     }

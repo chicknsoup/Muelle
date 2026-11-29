@@ -129,6 +129,8 @@ export interface Config {
   genieSpeed: GenieSpeed;
   windowSwitchAnimation?: boolean;
   winDGenie?: boolean;
+  startMenu?: boolean;
+  startMenuPinned?: string[];
   showMinimized: boolean;
   showOtherWorkspaces: boolean;
   jumpLists: boolean;

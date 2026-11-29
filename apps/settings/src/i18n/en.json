@@ -72,6 +72,8 @@
   "windowSwitchAnimationHint": "Smoothly cross-fade when switching to an open window from the dock.",
   "winDGenie": "Genie effect on Win+D",
   "winDGenieHint": "Intercept Win+D so both Show Desktop and Restore play the genie animation.",
+  "startMenu": "Replace Windows Start Menu",
+  "startMenuHint": "Press the Windows key or Dock Start button to open SoupDock's floating Start Menu (Shift+Click opens Windows Start; elevated windows still use Windows Start).",
   "menuBar": "Menu bar",
   "menuBarHint": "Time, battery, quick settings and notifications.",
   "menuBarAutoHide": "Automatically hide",

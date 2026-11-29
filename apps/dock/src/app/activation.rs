@@ -17,8 +17,7 @@ use windows::Win32::{
             VK_RIGHT, VK_RWIN, VK_SHIFT, VK_TAB, VK_UP,
         },
         WindowsAndMessaging::{
-            HHOOK, IsIconic, IsWindow, KillTimer, SW_MINIMIZE, SW_RESTORE, SetTimer,
-            SetWindowsHookExW, ShowWindowAsync, UnhookWindowsHookEx, WH_KEYBOARD_LL,
+            IsIconic, IsWindow, KillTimer, SW_MINIMIZE, SW_RESTORE, SetTimer, ShowWindowAsync,
         },
     },
 };
@@ -263,26 +262,18 @@ impl App {
         }
     }
 
-    /// Installs or removes the `WH_KEYBOARD_LL` Win+D hook to match `config.win_d_genie`.
+    /// Installs or removes the dedicated `WH_KEYBOARD_LL` hook thread to match
+    /// `config.win_d_genie` and `config.start_menu`.
     pub(super) fn sync_win_d_hook(&mut self) {
-        let want = self.config.genie && self.config.win_d_genie;
+        let want_win_d = self.config.genie && self.config.win_d_genie;
+        let want_start_menu = self.config.start_menu;
+        super::events::set_keyboard_hook_flags(want_win_d, want_start_menu, self.fullscreen);
+        let want = want_win_d || want_start_menu;
         if want && self.win_d_hook == 0 {
-            // SAFETY: Low-level keyboard hook callback lives in this binary on the UI thread.
-            if let Ok(hook) = unsafe {
-                SetWindowsHookExW(
-                    WH_KEYBOARD_LL,
-                    Some(super::events::low_level_keyboard_proc),
-                    None,
-                    0,
-                )
-            } {
-                self.win_d_hook = hook.0 as isize;
-            }
+            super::events::start_keyboard_hook_thread();
+            self.win_d_hook = 1;
         } else if !want && self.win_d_hook != 0 {
-            // SAFETY: Releases the hook handle previously returned by `SetWindowsHookExW`.
-            unsafe {
-                let _ = UnhookWindowsHookEx(HHOOK(self.win_d_hook as *mut _));
-            }
+            super::events::stop_keyboard_hook_thread();
             self.win_d_hook = 0;
             self.win_d_batch.clear();
             self.win_d_restore_order.clear();

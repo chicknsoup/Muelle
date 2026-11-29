@@ -72,6 +72,8 @@
   "windowSwitchAnimationHint": "تلاشي سلس عند التبديل إلى نافذة مفتوحة من الشريط.",
   "winDGenie": "تأثير الجني مع Win+D",
   "winDGenieHint": "اعتراض Win+D لتشغيل تأثير الجني عند إظهار سطح المكتب واستعادة النوافذ.",
+  "startMenu": "استبدال قائمة ابدأ في Windows",
+  "startMenuHint": "اضغط على مفتاح Windows أو زر ابدأ في الشريط لفتح قائمة ابدأ العائمة من SoupDock (Shift+Click يفتح قائمة Windows).",
   "menuBar": "شريط القوائم",
   "menuBarHint": "الوقت والبطارية والإعدادات السريعة والإشعارات.",
   "menuBarAutoHide": "إخفاء تلقائي",

@@ -72,6 +72,8 @@
   "windowSwitchAnimationHint": "Fondu fluide lors du passage à une fenêtre ouverte depuis le dock.",
   "winDGenie": "Effet génie sur Win+D",
   "winDGenieHint": "Intercepte Win+D afin que Afficher le bureau et Restaurer utilisent l'effet génie.",
+  "startMenu": "Remplacer le menu Démarrer de Windows",
+  "startMenuHint": "Appuyez sur la touche Windows ou le bouton Démarrer du Dock pour ouvrir le menu Démarrer flottant de SoupDock (Maj+Clic ouvre celui de Windows).",
   "menuBar": "Barre de menus",
   "menuBarHint": "Heure, batterie, réglages rapides et notifications.",
   "menuBarAutoHide": "Masquer automatiquement",
