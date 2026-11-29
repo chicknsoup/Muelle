@@ -20,6 +20,7 @@ winresource = "0.1"
 [dependencies]
 anyhow.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+lz4_flex = { version = "0.11", default-features = false }
 muelle-config.workspace = true
 muelle-core.workspace = true
 muelle-search.workspace = true

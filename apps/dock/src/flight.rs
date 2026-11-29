@@ -180,17 +180,42 @@ impl Drop for CapturePermit {
 }
 
 /// What a minimized window looked like, to fly it back out of the dock.
-/// Half the resolution in each direction: a quarter of the memory, and the
-/// softness does not show in a half-second animation.
+/// Stored LZ4-compressed in RAM so full-resolution restores don't hold
+/// multi-megabyte raw BGRA buffers while windows stay minimized.
 pub struct Snapshot {
-    /// Turned for the dock's edge at the time (see [`Turn`]).
-    image: IconImage,
+    width: u32,
+    height: u32,
+    /// LZ4 block-compressed BGRA pixels, turned for the dock's edge at the time (see [`Turn`]).
+    bgra_lz4: Box<[u8]>,
     /// Where the window was, in screen coordinates.
     window: RECT,
     edge: DockEdge,
 }
 
 impl Snapshot {
+    fn compress(image: &IconImage, window: RECT, edge: DockEdge) -> Self {
+        let compressed = lz4_flex::block::compress(&image.bgra).into_boxed_slice();
+        Self {
+            width: image.width,
+            height: image.height,
+            bgra_lz4: compressed,
+            window,
+            edge,
+        }
+    }
+
+    fn decompress(&self) -> Option<IconImage> {
+        let len = (self.width as usize)
+            .checked_mul(self.height as usize)?
+            .checked_mul(4)?;
+        let bgra = lz4_flex::block::decompress(&self.bgra_lz4, len).ok()?;
+        Some(IconImage {
+            width: self.width,
+            height: self.height,
+            bgra,
+        })
+    }
+
     /// Width of the window divided by its height.
     pub fn aspect(&self) -> f32 {
         let window = self.window;
@@ -318,7 +343,6 @@ struct Piece {
 
 struct Captured {
     image: IconImage,
-    restore: IconImage,
 }
 
 enum Phase {
@@ -933,12 +957,8 @@ impl Flight {
                 unsafe {
                     let _ = DwmFlush();
                 }
-                let shot = screen::capture(visible).map(|image| {
-                    let image = turn.image(image);
-                    Captured {
-                        restore: image.clone(),
-                        image,
-                    }
+                let shot = screen::capture(visible).map(|image| Captured {
+                    image: turn.image(image),
                 });
                 let _ = sender.send(shot);
             });
@@ -1117,6 +1137,7 @@ impl Flight {
         if is_empty(source) || snapshot.edge != edge {
             return None;
         }
+        let image = snapshot.decompress()?;
         let turn = Turn::new(edge, screen);
         let (overlay, target, root) = create_overlay(gfx, screen)?;
         let genie = Genie {
@@ -1124,12 +1145,11 @@ impl Flight {
             slot: turn.edges(local(slot, screen)),
         };
         let height = (genie.window.bottom - genie.window.top) as u32;
-        let image = &snapshot.image;
         let size = (image.width as f32, image.height as f32);
         let drive = turn
             .apply(&root)
             .and_then(|()| clip_at_slot(gfx, &root, &genie, turn))
-            .and_then(|()| cut(gfx, &root, image, height))
+            .and_then(|()| cut(gfx, &root, &image, height))
             .and_then(|pieces| bind(gfx, &genie, &pieces, size, true))
             .and_then(|drive| launch(gfx, &genie, &drive, true, seconds).map(|()| drive));
         let Ok(drive) = drive else {
@@ -1541,11 +1561,9 @@ impl Flight {
     /// with the genie later.
     pub fn take_snapshot_for_restore(&mut self) -> Option<Snapshot> {
         let edge = self.turn.edge;
-        self.captured.take().map(|(image, window)| Snapshot {
-            image,
-            window,
-            edge,
-        })
+        self.captured
+            .take()
+            .map(|(image, window)| Snapshot::compress(&image, window, edge))
     }
 
     /// Opacity (0..=255) of the dock's own thumbnail for this window: it
@@ -1566,13 +1584,13 @@ impl Flight {
     /// Cuts the copy of the window (`image`) into strips, ties them to the
     /// genie and starts it.
     fn take_off(&mut self, gfx: &Gfx, captured: Captured) -> Result<CompositionPropertySet> {
-        let Captured { image, restore } = captured;
+        let Captured { image } = captured;
         let window = self.source;
         let pieces = cut(gfx, &self.root, &image, image.height)?;
         let size = (image.width as f32, image.height as f32);
         let drive = bind(gfx, &self.genie, &pieces, size, false)?;
         launch(gfx, &self.genie, &drive, false, self.seconds)?;
-        self.captured = Some((restore, window));
+        self.captured = Some((image, window));
         Ok(drive)
     }
 }
@@ -1775,6 +1793,51 @@ mod tests {
         assert!(CapturePermit::acquire().is_none());
         drop(first);
         assert!(CapturePermit::acquire().is_some());
+    }
+
+    #[test]
+    fn snapshot_lz4_round_trip_is_lossless_and_compact() {
+        let (width, height) = (1920u32, 956u32);
+        let mut bgra = vec![0u8; (width * height * 4) as usize];
+        // Synthetic desktop window: solid dark background with a lighter title bar and horizontal rules.
+        for y in 0..height as usize {
+            let shade: u8 = if y < 40 {
+                48
+            } else if y % 32 == 0 {
+                64
+            } else {
+                28
+            };
+            let row = y * width as usize * 4;
+            for x in 0..width as usize {
+                let px = row + x * 4;
+                bgra[px] = shade;
+                bgra[px + 1] = shade;
+                bgra[px + 2] = shade;
+                bgra[px + 3] = 255;
+            }
+        }
+        let raw_len = bgra.len();
+        let original = IconImage {
+            width,
+            height,
+            bgra,
+        };
+        let window = RECT {
+            left: 0,
+            top: 35,
+            right: width as i32,
+            bottom: 35 + height as i32,
+        };
+        let snapshot = Snapshot::compress(&original, window, DockEdge::Bottom);
+        assert!(
+            snapshot.bgra_lz4.len() < raw_len / 10,
+            "expected >10x compression on UI frame, got {} / {} bytes",
+            snapshot.bgra_lz4.len(),
+            raw_len
+        );
+        let restored = snapshot.decompress();
+        assert_eq!(restored, Some(original));
     }
 }
 
