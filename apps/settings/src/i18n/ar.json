@@ -70,6 +70,8 @@
   "showOtherWorkspacesHint": "يشمل أسطح مكتب Windows الافتراضية ومساحات العمل المتوافقة.",
   "windowSwitchAnimation": "حركة تبديل النوافذ",
   "windowSwitchAnimationHint": "تلاشي سلس عند التبديل إلى نافذة مفتوحة من الشريط.",
+  "winDGenie": "تأثير الجني مع Win+D",
+  "winDGenieHint": "اعتراض Win+D لتشغيل تأثير الجني عند إظهار سطح المكتب واستعادة النوافذ.",
   "menuBar": "شريط القوائم",
   "menuBarHint": "الوقت والبطارية والإعدادات السريعة والإشعارات.",
   "menuBarAutoHide": "إخفاء تلقائي",

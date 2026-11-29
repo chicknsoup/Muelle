@@ -70,6 +70,8 @@
   "showOtherWorkspacesHint": "Inclui áreas de trabalho virtuais do Windows e espaços compatíveis.",
   "windowSwitchAnimation": "Animação ao alternar janelas",
   "windowSwitchAnimationHint": "Transição suave ao alternar para uma janela aberta pelo dock.",
+  "winDGenie": "Efeito gênio no Win+D",
+  "winDGenieHint": "Intercepta Win+D para que mostrar a área de trabalho e restaurar usem o efeito gênio.",
   "menuBar": "Barra de menus",
   "menuBarHint": "Hora, bateria, ajustes rápidos e notificações.",
   "menuBarAutoHide": "Ocultar automaticamente",

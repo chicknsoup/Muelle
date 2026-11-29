@@ -102,6 +102,8 @@ pub struct Config {
     pub genie_speed: GenieSpeed,
     /// Cross-fade overlay when switching to a non-minimized window from the dock.
     pub window_switch_animation: bool,
+    /// Intercept Win+D to play the genie effect on both minimize and restore. Off by default.
+    pub win_d_genie: bool,
     /// Minimized windows get a live thumbnail in the right section of the
     /// dock. Off by default: they go into their app's icon instead.
     pub show_minimized: bool,
@@ -697,6 +699,7 @@ impl Default for Config {
             genie: true,
             genie_speed: GenieSpeed::Fast,
             window_switch_animation: true,
+            win_d_genie: false,
             show_minimized: false,
             show_other_workspaces: false,
             jump_lists: true,

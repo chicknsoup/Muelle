@@ -9,17 +9,20 @@ use windows::Win32::{
     System::Ole::DROPEFFECT,
     UI::{
         Accessibility::HWINEVENTHOOK,
-        Input::KeyboardAndMouse::GetCapture,
+        Input::KeyboardAndMouse::{
+            GetAsyncKeyState, GetCapture, KEYEVENTF_KEYUP, VK_CONTROL, VK_D, VK_LWIN, VK_MENU,
+            VK_RWIN, VK_SHIFT, keybd_event,
+        },
         WindowsAndMessaging::{
-            DefWindowProcW, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_LOCATIONCHANGE,
+            CallNextHookEx, DefWindowProcW, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_LOCATIONCHANGE,
             EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
-            EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND, HMENU, KillTimer, MA_ACTIVATE,
-            MA_NOACTIVATE, OBJID_WINDOW, PostMessageW, PostQuitMessage, SPI_SETDESKWALLPAPER,
-            SetTimer, WM_CAPTURECHANGED, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
-            WM_DWMCOLORIZATIONCOLORCHANGED, WM_HOTKEY, WM_INITMENUPOPUP, WM_LBUTTONDOWN,
-            WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
-            WM_RBUTTONUP, WM_SETTINGCHANGE, WM_THEMECHANGED, WM_TIMER, WM_WTSSESSION_CHANGE,
-            WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+            EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND, HMENU, KBDLLHOOKSTRUCT,
+            KillTimer, MA_ACTIVATE, MA_NOACTIVATE, OBJID_WINDOW, PostMessageW, PostQuitMessage,
+            SPI_SETDESKWALLPAPER, SetTimer, WM_CAPTURECHANGED, WM_DESTROY, WM_DISPLAYCHANGE,
+            WM_DPICHANGED, WM_DWMCOLORIZATIONCOLORCHANGED, WM_HOTKEY, WM_INITMENUPOPUP,
+            WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
+            WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_SYSKEYDOWN,
+            WM_THEMECHANGED, WM_TIMER, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
         },
     },
 };
@@ -41,7 +44,7 @@ use super::{
     SPI_SETWORKAREA, SPRING_TIMER, SWITCHER_TIMER, SYNC_DELAY_MS, SYNC_TIMER, TASKBAR_CREATED,
     TASKBAR_DELAY_MS, TASKBAR_PREFS_CHANGED, TASKBAR_TAKEN, TASKBAR_TIMER, TRIM_TIMER,
     UPDATE_TIMER, WELCOME_TIMER, WIDGET_HOTKEY_ID, WIDGET_MEDIA_CHANGED, WIDGET_TICK_TIMER,
-    WM_MOUSELEAVE, WM_POWERBROADCAST,
+    WIN_D_PRESSED, WM_MOUSELEAVE, WM_POWERBROADCAST,
     feedback::query_bin_in_background,
     lifecycle::{is_tracked, main_window},
     with_app, with_app_then,
@@ -764,6 +767,42 @@ pub fn widget_dismiss_overlay() {
     });
 }
 
+/// Optional low-level keyboard hook installed only while `win_d_genie` is enabled.
+/// Intercepts `Win+D` so Muelle can run the Genie effect before windows hide or restore.
+pub(super) unsafe extern "system" fn low_level_keyboard_proc(
+    code: i32,
+    w: WPARAM,
+    l: LPARAM,
+) -> LRESULT {
+    if code >= 0 && (w.0 as u32 == WM_KEYDOWN || w.0 as u32 == WM_SYSKEYDOWN) && l.0 != 0 {
+        // SAFETY: `l` points to a valid `KBDLLHOOKSTRUCT` during `WH_KEYBOARD_LL`.
+        let kb = unsafe { &*(l.0 as *const KBDLLHOOKSTRUCT) };
+        if kb.vkCode == u32::from(VK_D.0) {
+            // SAFETY: Read-only modifier key queries.
+            let win_down = unsafe {
+                GetAsyncKeyState(i32::from(VK_LWIN.0)) < 0
+                    || GetAsyncKeyState(i32::from(VK_RWIN.0)) < 0
+            };
+            let other_mod = unsafe {
+                GetAsyncKeyState(i32::from(VK_CONTROL.0)) < 0
+                    || GetAsyncKeyState(i32::from(VK_MENU.0)) < 0
+                    || GetAsyncKeyState(i32::from(VK_SHIFT.0)) < 0
+            };
+            if win_down && !other_mod {
+                // Send harmless mask key-up so releasing Win does not open the Start menu.
+                // SAFETY: Synthetic unassigned VK (0xFF) key-up event.
+                unsafe {
+                    keybd_event(0xFF, 0, KEYEVENTF_KEYUP, 0);
+                    let _ = PostMessageW(Some(main_window()), WIN_D_PRESSED, WPARAM(0), LPARAM(0));
+                }
+                return LRESULT(1);
+            }
+        }
+    }
+    // SAFETY: Standard forwarding to the next hook in the chain.
+    unsafe { CallNextHookEx(None, code, w, l) }
+}
+
 pub(super) unsafe extern "system" fn wndproc(
     hwnd: HWND,
     msg: u32,
@@ -971,6 +1010,7 @@ pub(super) unsafe extern "system" fn wndproc(
                 Ok(())
             });
         }
+        WIN_D_PRESSED => with_app_then("Win+D", App::on_win_d),
         WM_TIMER if w.0 == WELCOME_TIMER => with_app("bienvenida", App::welcome),
         WM_TIMER if w.0 == BREAK_TIMER => with_app("descanso", App::break_tick),
         // Unlocked: maybe the first time today (see `App::welcome`).

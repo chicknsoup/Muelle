@@ -70,6 +70,8 @@
   "showOtherWorkspacesHint": "包含 Windows 虚拟桌面及兼容工作区。",
   "windowSwitchAnimation": "窗口切换动画",
   "windowSwitchAnimationHint": "从程序坞切换到已打开的窗口时平滑淡入淡出。",
+  "winDGenie": "Win+D 神奇效果",
+  "winDGenieHint": "拦截 Win+D，使显示桌面与恢复窗口都播放神奇缩放动画。",
   "menuBar": "菜单栏",
   "menuBarHint": "时间、电量、快捷设置和通知。",
   "menuBarAutoHide": "自动隐藏",

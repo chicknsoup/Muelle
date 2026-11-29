@@ -196,7 +196,7 @@ const SYNC_DELAY_MS: u32 = 40;
 /// Minimized windows whose snapshot is kept to fly them back out of the dock.
 /// Each costs a quarter of the window's pixels; older ones restore without
 /// the genie.
-const MAX_SNAPSHOTS: usize = 4;
+const MAX_SNAPSHOTS: usize = 12;
 /// After Explorer restarts or the system resumes, the new taskbar needs time
 /// to apply its initial state before it can be taken over again.
 const TASKBAR_TIMER: usize = 3;
@@ -238,7 +238,8 @@ const COMPANION_TIMER: usize = 20;
 const WIDGET_TICK_TIMER: usize = 21;
 const WIDGET_TICK_MS: u32 = 1000;
 const WIDGET_HOTKEY_ID: i32 = 1;
-const WIDGET_MEDIA_CHANGED: u32 = WM_APP + 25;
+const WIDGET_MEDIA_CHANGED: u32 = WM_APP + 41;
+const WIN_D_PRESSED: u32 = WM_APP + 42;
 const EDGE_TIMER: usize = 15;
 /// The charger act at most this often, however many times it is plugged.
 const CHARGING_AGAIN: std::time::Duration = std::time::Duration::from_secs(10 * 60);
@@ -814,6 +815,9 @@ pub(crate) struct App {
     tray_menu: Option<TrayMenu>,
     calendar: Option<Calendar>,
     widgets: Option<crate::widgets::WidgetHost>,
+    win_d_hook: isize,
+    win_d_batch: Vec<isize>,
+    win_d_restore_order: Vec<isize>,
     /// The group whose view a press on the dock closed: releasing on that
     /// group then leaves it closed rather than opening it again.
     group_was_open: Option<String>,

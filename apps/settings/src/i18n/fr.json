@@ -70,6 +70,8 @@
   "showOtherWorkspacesHint": "Inclut les bureaux virtuels Windows et les espaces compatibles.",
   "windowSwitchAnimation": "Animation de changement de fenêtre",
   "windowSwitchAnimationHint": "Fondu fluide lors du passage à une fenêtre ouverte depuis le dock.",
+  "winDGenie": "Effet génie sur Win+D",
+  "winDGenieHint": "Intercepte Win+D afin que Afficher le bureau et Restaurer utilisent l'effet génie.",
   "menuBar": "Barre de menus",
   "menuBarHint": "Heure, batterie, réglages rapides et notifications.",
   "menuBarAutoHide": "Masquer automatiquement",

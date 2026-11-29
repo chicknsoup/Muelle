@@ -128,6 +128,7 @@ export interface Config {
   genie: boolean;
   genieSpeed: GenieSpeed;
   windowSwitchAnimation?: boolean;
+  winDGenie?: boolean;
   showMinimized: boolean;
   showOtherWorkspaces: boolean;
   jumpLists: boolean;

@@ -994,6 +994,31 @@ impl Flight {
         placement: Placement,
         seconds: f32,
     ) -> Option<Self> {
+        let visible = intersect(frame, placement.screen);
+        if is_empty(visible) {
+            return None;
+        }
+        let raw = screen::capture(visible)?;
+        Self::start_captured_image(gfx, hwnd, raw, frame, slot, placement, seconds, true)
+    }
+
+    /// Starts a minimize flight from a pre-captured `IconImage` (allowing
+    /// occluded/partially-visible windows captured via `PrintWindow` to fly in
+    /// parallel during `Win+D`).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Mirrors start_captured with pre-captured pixels and optional DWM flush"
+    )]
+    pub fn start_captured_image(
+        gfx: &Gfx,
+        hwnd: isize,
+        raw: IconImage,
+        frame: RECT,
+        slot: RECT,
+        placement: Placement,
+        seconds: f32,
+        flush_dwm: bool,
+    ) -> Option<Self> {
         let Placement {
             screen,
             edge,
@@ -1004,7 +1029,6 @@ impl Flight {
             return None;
         }
         let turn = Turn::new(edge, screen);
-        let raw = screen::capture(visible)?;
         let image = turn.image(raw);
         let (overlay, target, root) = create_overlay(gfx, screen)?;
         let genie = Genie {
@@ -1031,10 +1055,12 @@ impl Flight {
             }
             return None;
         }
-        // Present the exact t=0 strips on screen before the real window hides.
-        // SAFETY: Synchronizes with the next DWM composition frame.
-        unsafe {
-            let _ = DwmFlush();
+        if flush_dwm {
+            // Present the exact t=0 strips on screen before the real window hides.
+            // SAFETY: Synchronizes with the next DWM composition frame.
+            unsafe {
+                let _ = DwmFlush();
+            }
         }
         if launch(gfx, &genie, &drive, false, seconds).is_err() {
             // SAFETY: Our own window, destroyed once.

@@ -761,6 +761,13 @@ export function App() {
                     {t.genieOffAction}
                   </button>
                 </SubRow>
+                <SubRow label={t.winDGenie} hint={t.winDGenieHint} open={config.genie}>
+                  <Toggle
+                    label={t.winDGenie}
+                    checked={config.winDGenie ?? false}
+                    onChange={(winDGenie) => update({ winDGenie })}
+                  />
+                </SubRow>
                 <Row icon={<SettingIcon name="windows" />} label={t.showMinimized} hint={t.showMinimizedHint}>
                   <Toggle
                     label={t.showMinimized}

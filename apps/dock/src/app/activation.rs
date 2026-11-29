@@ -16,7 +16,10 @@ use windows::Win32::{
             GetAsyncKeyState, VIRTUAL_KEY, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_LWIN, VK_MENU,
             VK_RIGHT, VK_RWIN, VK_SHIFT, VK_TAB, VK_UP,
         },
-        WindowsAndMessaging::{KillTimer, SetTimer},
+        WindowsAndMessaging::{
+            HHOOK, IsIconic, IsWindow, KillTimer, SW_MINIMIZE, SW_RESTORE, SetTimer,
+            SetWindowsHookExW, ShowWindowAsync, UnhookWindowsHookEx, WH_KEYBOARD_LL,
+        },
     },
 };
 
@@ -44,6 +47,123 @@ pub(super) fn selection_after_closing(index: usize, alive: &[bool]) -> Option<us
         .filter(|&&on| !on)
         .count();
     Some((index - closed_before).min(left - 1))
+}
+
+/// Keeps only windows (given in front-to-back Z-order) that have at least one
+/// visible pixel not covered by higher Z-order windows in front of them.
+fn filter_visible_windows(rects: &[(isize, RECT)]) -> Vec<(isize, RECT)> {
+    let mut visible = Vec::with_capacity(rects.len());
+    let mut occluders: Vec<RECT> = Vec::with_capacity(rects.len());
+    for &(hwnd, rect) in rects {
+        if has_visible_area(rect, &occluders) {
+            visible.push((hwnd, rect));
+        }
+        occluders.push(rect);
+    }
+    visible
+}
+
+fn has_visible_area(rect: RECT, occluders: &[RECT]) -> bool {
+    if rect.right <= rect.left || rect.bottom <= rect.top {
+        return false;
+    }
+    let mut remaining = vec![rect];
+    for &occ in occluders {
+        if remaining.is_empty() {
+            return false;
+        }
+        let mut next = Vec::with_capacity(remaining.len());
+        for r in remaining {
+            let ix0 = r.left.max(occ.left);
+            let iy0 = r.top.max(occ.top);
+            let ix1 = r.right.min(occ.right);
+            let iy1 = r.bottom.min(occ.bottom);
+            if ix0 >= ix1 || iy0 >= iy1 {
+                next.push(r);
+                continue;
+            }
+            // Split `r` into up to 4 non-overlapping strips around the intersection.
+            if iy0 > r.top {
+                next.push(RECT {
+                    left: r.left,
+                    top: r.top,
+                    right: r.right,
+                    bottom: iy0,
+                });
+            }
+            if iy1 < r.bottom {
+                next.push(RECT {
+                    left: r.left,
+                    top: iy1,
+                    right: r.right,
+                    bottom: r.bottom,
+                });
+            }
+            if ix0 > r.left {
+                next.push(RECT {
+                    left: r.left,
+                    top: iy0,
+                    right: ix0,
+                    bottom: iy1,
+                });
+            }
+            if ix1 < r.right {
+                next.push(RECT {
+                    left: ix1,
+                    top: iy0,
+                    right: r.right,
+                    bottom: iy1,
+                });
+            }
+        }
+        remaining = next;
+    }
+    !remaining.is_empty()
+}
+
+#[cfg(test)]
+mod win_d_visibility_tests {
+    use super::*;
+
+    const fn r(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
+        RECT {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    #[test]
+    fn maximized_window_occludes_windows_behind_it() {
+        let windows = [
+            (1, r(0, 0, 1920, 1080)),
+            (2, r(100, 100, 900, 700)),
+            (3, r(0, 0, 1920, 1080)),
+        ];
+        let kept = filter_visible_windows(&windows);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].0, 1);
+    }
+
+    #[test]
+    fn side_by_side_and_partially_visible_windows_all_survive() {
+        let windows = [
+            (1, r(0, 0, 960, 1080)),
+            (2, r(960, 0, 1920, 1080)),
+            (3, r(400, 200, 1400, 800)), // completely covered by 1 + 2 combined
+            (4, r(0, 0, 1920, 1080)),    // completely covered by 1 + 2 combined
+        ];
+        let kept = filter_visible_windows(&windows);
+        assert_eq!(kept.iter().map(|&(h, _)| h).collect::<Vec<_>>(), vec![1, 2]);
+
+        let staggered = [
+            (1, r(100, 100, 700, 600)),
+            (2, r(0, 0, 1200, 900)), // partially visible around 1
+        ];
+        let kept = filter_visible_windows(&staggered);
+        assert_eq!(kept.iter().map(|&(h, _)| h).collect::<Vec<_>>(), vec![1, 2]);
+    }
 }
 
 impl App {
@@ -141,6 +261,203 @@ impl App {
         for hwnd in self.calmed.drain(..) {
             set_window_transitions(hwnd, true);
         }
+    }
+
+    /// Installs or removes the `WH_KEYBOARD_LL` Win+D hook to match `config.win_d_genie`.
+    pub(super) fn sync_win_d_hook(&mut self) {
+        let want = self.config.genie && self.config.win_d_genie;
+        if want && self.win_d_hook == 0 {
+            // SAFETY: Low-level keyboard hook callback lives in this binary on the UI thread.
+            if let Ok(hook) = unsafe {
+                SetWindowsHookExW(
+                    WH_KEYBOARD_LL,
+                    Some(super::events::low_level_keyboard_proc),
+                    None,
+                    0,
+                )
+            } {
+                self.win_d_hook = hook.0 as isize;
+            }
+        } else if !want && self.win_d_hook != 0 {
+            // SAFETY: Releases the hook handle previously returned by `SetWindowsHookExW`.
+            unsafe {
+                let _ = UnhookWindowsHookEx(HHOOK(self.win_d_hook as *mut _));
+            }
+            self.win_d_hook = 0;
+            self.win_d_batch.clear();
+            self.win_d_restore_order.clear();
+        }
+    }
+
+    /// Handles intercepted `Win+D`: runs parallel Genie flights for all windows
+    /// that are at least partially visible (skipping 100%-occluded windows) on
+    /// both minimize and restore.
+    pub(super) fn on_win_d(&mut self) -> Result<Option<Outside>> {
+        const MAX_WIN_D_FLIGHTS: usize = 8;
+        if !self.flights.is_empty() {
+            return Ok(None);
+        }
+        let fg = tracker::foreground_window();
+        let mut visible: Vec<isize> = self
+            .windows
+            .iter()
+            .map(|w| w.hwnd)
+            .filter(|&hwnd| {
+                // SAFETY: Read-only window state query.
+                unsafe { !IsIconic(HWND(hwnd as *mut _)).as_bool() }
+            })
+            .collect();
+        if let Some(pos) = visible.iter().position(|&hwnd| hwnd == fg) {
+            let front = visible.remove(pos);
+            visible.insert(0, front);
+        }
+        if !visible.is_empty() {
+            self.win_d_batch = visible.clone();
+            self.win_d_restore_order.clear();
+            if self.config.genie
+                && animations_enabled()
+                && !self.fullscreen
+                && let Some(screen) = self.stage.as_ref().map(|stage| stage.key.screen)
+            {
+                let mut rects = Vec::with_capacity(visible.len());
+                for &hwnd in &visible {
+                    self.remember_rect(hwnd);
+                    let last_seen = self.last_rects.get(&hwnd).copied();
+                    if let Some((_, frame)) = tracker::rect_before_minimize(hwnd, last_seen) {
+                        let clipped = RECT {
+                            left: frame.left.max(screen.left),
+                            top: frame.top.max(screen.top),
+                            right: frame.right.min(screen.right),
+                            bottom: frame.bottom.min(screen.bottom),
+                        };
+                        if clipped.right > clipped.left && clipped.bottom > clipped.top {
+                            rects.push((hwnd, clipped));
+                        }
+                    }
+                }
+                let animated = filter_visible_windows(&rects);
+                let top_hwnd = animated.first().map(|&(h, _)| h);
+                let behind = (!self.config.show_minimized).then_some(self.visual);
+                let seconds = self.config.genie_speed.seconds();
+                // Launch back-to-front so higher Z-order windows fly above lower ones.
+                let mut launched = false;
+                for &(hwnd, frame) in animated.iter().take(MAX_WIN_D_FLIGHTS).rev() {
+                    let aspect =
+                        (frame.right - frame.left) as f32 / (frame.bottom - frame.top).max(1) as f32;
+                    let Some(slot) = self.minimized_slot(hwnd, aspect) else {
+                        continue;
+                    };
+                    let image = if Some(hwnd) == top_hwnd {
+                        muelle_shell::screen::capture(frame)
+                            .or_else(|| muelle_shell::screen::capture_window(hwnd, frame))
+                    } else {
+                        muelle_shell::screen::capture_window(hwnd, frame)
+                    };
+                    let Some(image) = image else {
+                        continue;
+                    };
+                    if let Some(flight) = Flight::start_captured_image(
+                        &self.gfx,
+                        hwnd,
+                        image,
+                        frame,
+                        slot,
+                        FlightPlacement {
+                            screen,
+                            edge: self.position(),
+                            behind,
+                        },
+                        seconds,
+                        false,
+                    ) {
+                        self.flights.push(flight);
+                        launched = true;
+                    }
+                }
+                if launched {
+                    self.last_frame = Instant::now();
+                    let _ = self.render();
+                    // SAFETY: Present all t=0 Genie overlays before windows minimize.
+                    unsafe {
+                        let _ = windows::Win32::Graphics::Dwm::DwmFlush();
+                    }
+                }
+            }
+            for hwnd in visible {
+                // SAFETY: Minimizes tracked top-level windows asynchronously.
+                unsafe {
+                    let _ = ShowWindowAsync(HWND(hwnd as *mut _), SW_MINIMIZE);
+                }
+            }
+            return Ok(None);
+        }
+        let batch: Vec<isize> = self
+            .win_d_batch
+            .iter()
+            .copied()
+            .filter(|&hwnd| {
+                // SAFETY: Read-only window validity and iconic queries.
+                unsafe {
+                    IsWindow(Some(HWND(hwnd as *mut _))).as_bool()
+                        && IsIconic(HWND(hwnd as *mut _)).as_bool()
+                }
+            })
+            .collect();
+        self.win_d_batch.clear();
+        let Some(&top) = batch.first() else {
+            return Ok(None);
+        };
+        if self.config.genie
+            && animations_enabled()
+            && !self.fullscreen
+            && let Some(screen) = self.stage.as_ref().map(|stage| stage.key.screen)
+        {
+            let behind = (!self.config.show_minimized).then_some(self.visual);
+            let seconds = self.config.genie_speed.seconds();
+            let mut launched = 0usize;
+            // Launch back-to-front so the top-most window's restore flight renders on top.
+            for &hwnd in batch.iter().rev() {
+                if launched < MAX_WIN_D_FLIGHTS
+                    && let Some(pos) = self.snapshots.iter().position(|(owner, _)| *owner == hwnd)
+                    && let Some(flight) = self.snapshots.get(pos).and_then(|(_, snapshot)| {
+                        let slot = self.minimized_slot(hwnd, snapshot.aspect())?;
+                        Flight::restore(
+                            &self.gfx,
+                            hwnd,
+                            snapshot,
+                            slot,
+                            FlightPlacement {
+                                screen,
+                                edge: self.position(),
+                                behind,
+                            },
+                            seconds,
+                        )
+                    })
+                {
+                    self.snapshots.remove(pos);
+                    self.flights.push(flight);
+                    launched += 1;
+                }
+            }
+            if launched > 0 {
+                // Keep exact front-to-back order so `tick` restores background windows
+                // synchronously first and activates `batch[0]` last on top.
+                self.win_d_restore_order = batch;
+                self.last_frame = Instant::now();
+                return Ok(None);
+            }
+        }
+        for &hwnd in batch[1..].iter().rev() {
+            // SAFETY: Restores tracked windows synchronously behind `top`.
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
+                    HWND(hwnd as *mut _),
+                    SW_RESTORE,
+                );
+            }
+        }
+        Ok(Some(Outside::Activate(vec![top])))
     }
 
     /// Brings windows to the front. A minimized one flies out of the dock if

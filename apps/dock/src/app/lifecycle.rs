@@ -282,6 +282,9 @@ pub fn run() -> Result<()> {
             tray_menu: None,
             calendar: None,
             widgets: None,
+            win_d_hook: 0,
+            win_d_batch: Vec::new(),
+            win_d_restore_order: Vec::new(),
             group_was_open: None,
             ghost: None,
             menu_open: false,
@@ -356,6 +359,7 @@ pub fn run() -> Result<()> {
             }
             Err(error) => eprintln!("muelle: widgets: {error:#}"),
         }
+        app.sync_win_d_hook();
 
         // The shell notifies this window when a window is created, closed,
         // activated, or requests attention.
@@ -540,7 +544,7 @@ impl App {
         let flying = self.flights.len();
         let gfx = &self.gfx;
         let snapshots = &mut self.snapshots;
-        let mut restore = None;
+        let mut restore: Vec<isize> = Vec::new();
         let foreground = tracker::foreground_window();
         // The Alt+Tab switcher can briefly have no foreground HWND. Cancel
         // before a deferred restore gets a chance to fight the keyboard.
@@ -553,7 +557,7 @@ impl App {
             }
             let going = flight.step(gfx, now);
             if flight.take_restore(!going) {
-                restore = Some(flight.hwnd);
+                restore.push(flight.hwnd);
             }
             if !going && let Some(snapshot) = flight.take_snapshot_for_restore() {
                 if snapshots.len() >= MAX_SNAPSHOTS {
@@ -585,7 +589,30 @@ impl App {
             elapsed < until
         });
         self.render()?;
-        Ok(restore.map(|hwnd| Outside::Activate(vec![hwnd])))
+        if !restore.is_empty() {
+            if !self.win_d_restore_order.is_empty() {
+                let order = std::mem::take(&mut self.win_d_restore_order);
+                // Mark every remaining flight in this batch as already restored so a
+                // second flight finishing one frame later cannot steal focus from `top`.
+                for flight in &mut self.flights {
+                    let _ = flight.take_restore(true);
+                }
+                for &hwnd in order[1..].iter().rev() {
+                    // SAFETY: Synchronous restore ensures background windows finish
+                    // before the top window is activated above them.
+                    unsafe {
+                        let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
+                            HWND(hwnd as *mut _),
+                            windows::Win32::UI::WindowsAndMessaging::SW_RESTORE,
+                        );
+                    }
+                }
+                return Ok(order.first().copied().map(|top| Outside::Activate(vec![top])));
+            }
+            let top = restore.pop();
+            return Ok(top.map(|hwnd| Outside::Activate(vec![hwnd])));
+        }
+        Ok(None)
     }
 
     /// Explorer can block on taking over the taskbar, especially after it
