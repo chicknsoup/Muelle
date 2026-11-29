@@ -354,6 +354,7 @@ impl App {
             icon_animation: self.config.menu_bar_icon_animation,
             dynamic_arrow: self.config.menu_bar_dynamic_arrow,
             clock_seconds: self.config.menu_bar_clock_seconds,
+            battery_percentage: self.config.menu_bar_battery_percentage,
             tray_monochrome: self.config.tray_icons_monochrome,
         };
         if !self.config.menu_bar {

@@ -318,6 +318,8 @@ pub struct MenuBarWidgets {
     pub dynamic_arrow: bool,
     /// Show seconds in the clock (`Config::menu_bar_clock_seconds`).
     pub clock_seconds: bool,
+    /// Show battery percentage inside the battery icon (`Config::menu_bar_battery_percentage`).
+    pub battery_percentage: bool,
     /// Render pinned tray icons in monochrome (`Config::tray_icons_monochrome`).
     pub tray_monochrome: bool,
 }
@@ -334,6 +336,7 @@ impl Default for MenuBarWidgets {
             icon_animation: true,
             dynamic_arrow: true,
             clock_seconds: false,
+            battery_percentage: false,
             tray_monochrome: false,
         }
     }
@@ -3721,14 +3724,22 @@ impl MenuBar {
         }
         let mut battery_label = None;
         if let Some(battery) = look.battery {
-            if status.battery_percentage {
+            let inline_percent = look.widgets.battery_percentage;
+            if !inline_percent && status.battery_percentage {
                 battery_label = Some((
                     items.len(),
                     gfx.text_brush(&format!("{}%", battery.percent), scale, false, ink)?,
                 ));
             }
             items.push((
-                gfx.battery_brush(battery.percent, battery.charging, battery.saver, scale, ink)?,
+                gfx.battery_brush(
+                    battery.percent,
+                    battery.charging,
+                    battery.saver,
+                    inline_percent,
+                    scale,
+                    ink,
+                )?,
                 Action::Power,
             ));
         }

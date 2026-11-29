@@ -891,6 +891,13 @@ export function App() {
                     onChange={(menuBarClockSeconds) => update({ menuBarClockSeconds })}
                   />
                 </SubRow>
+                <SubRow label={t.menuBarBatteryPercentage} hint={t.menuBarBatteryPercentageHint} open={config.menuBar}>
+                  <Toggle
+                    label={t.menuBarBatteryPercentage}
+                    checked={config.menuBarBatteryPercentage ?? false}
+                    onChange={(menuBarBatteryPercentage) => update({ menuBarBatteryPercentage })}
+                  />
+                </SubRow>
                 <SubRow label={t.clockTarget} hint={config.menuBarClockTarget ?? ((config.calendar ?? true) ? t.clockTargetCalendar : t.clockTargetDefault)} open={config.menuBar}>
                   <div className="push-group">
                     {config.menuBarClockTarget ? (

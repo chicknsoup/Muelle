@@ -61,8 +61,9 @@ use windows::{
             DirectWrite::{
                 DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_FEATURE,
                 DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, DWRITE_FONT_STRETCH_NORMAL,
-                DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_NORMAL,
-                DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_MEASURING_MODE_NATURAL,
+                DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_MEDIUM,
+                DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                DWRITE_MEASURING_MODE_NATURAL,
                 DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_READING_DIRECTION_RIGHT_TO_LEFT,
                 DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS,
                 DWRITE_TEXT_RANGE, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
@@ -1522,15 +1523,50 @@ impl Gfx {
     }
 
     /// Battery outline filled to `percent`, green while charging, orange on saver.
+    /// When `show_percentage` is true, renders the numeric charge level inside the
+    /// battery pill with dual-contrast clipping over the filled and empty halves.
     pub fn battery_brush(
         &self,
         percent: u8,
         charging: bool,
         saver: bool,
+        show_percentage: bool,
         scale: f32,
         ink: Ink,
     ) -> Result<LabelBrush> {
-        let (width, height) = ((26.0 * scale).round(), (12.0 * scale).round());
+        let clamped = percent.min(100);
+        let (width, height) = if show_percentage {
+            ((30.0 * scale).round(), (14.0 * scale).round())
+        } else {
+            ((26.0 * scale).round(), (12.0 * scale).round())
+        };
+        let label_layout = if show_percentage {
+            let text = clamped.to_string();
+            let utf16: Vec<u16> = text.encode_utf16().collect();
+            let font_size = if clamped >= 100 { 8.5 } else { 9.5 } * scale;
+            // SAFETY: DirectWrite factory and strings stay alive for the call.
+            let layout = unsafe {
+                let format = self.dwrite.CreateTextFormat(
+                    text_font(),
+                    None,
+                    DWRITE_FONT_WEIGHT_BOLD,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    font_size,
+                    w!(""),
+                )?;
+                format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+                format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+                format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+                let stroke = (1.0 * scale).max(1.0);
+                let body_right = width - 2.0 * scale - stroke;
+                self.dwrite
+                    .CreateTextLayout(&utf16, &format, body_right.max(1.0), height)?
+            };
+            Some(layout)
+        } else {
+            None
+        };
         let brush = self.draw(width as u32, height as u32, |dc| {
             let stroke = (1.0 * scale).max(1.0);
             let cap = 2.0 * scale;
@@ -1539,25 +1575,44 @@ impl Gfx {
                 rgb(0.20, 0.78, 0.35, 1.0)
             } else if saver {
                 rgb(0.98, 0.60, 0.0, 1.0)
-            } else if percent <= 20 {
+            } else if clamped <= 20 {
                 rgb(1.0, 0.27, 0.23, 1.0)
             } else {
                 ink.color()
+            };
+            let radius = if show_percentage {
+                3.5 * scale
+            } else {
+                3.0 * scale
             };
             // SAFETY: The brushes live for the drawing calls.
             unsafe {
                 let outline = dc.CreateSolidColorBrush(&ink.faded(), None)?;
                 let fill = dc.CreateSolidColorBrush(&level, None)?;
+                let body_rect = D2D_RECT_F {
+                    left: stroke / 2.0,
+                    top: stroke / 2.0,
+                    right: body_right,
+                    bottom: height - stroke / 2.0,
+                };
+                if show_percentage {
+                    let mut track_color = ink.color();
+                    track_color.a = 0.18;
+                    let track = dc.CreateSolidColorBrush(&track_color, None)?;
+                    dc.FillRoundedRectangle(
+                        &D2D1_ROUNDED_RECT {
+                            rect: body_rect,
+                            radiusX: radius,
+                            radiusY: radius,
+                        },
+                        &track,
+                    );
+                }
                 dc.DrawRoundedRectangle(
                     &D2D1_ROUNDED_RECT {
-                        rect: D2D_RECT_F {
-                            left: stroke / 2.0,
-                            top: stroke / 2.0,
-                            right: body_right,
-                            bottom: height - stroke / 2.0,
-                        },
-                        radiusX: 3.0 * scale,
-                        radiusY: 3.0 * scale,
+                        rect: body_rect,
+                        radiusX: radius,
+                        radiusY: radius,
                     },
                     &outline,
                     stroke,
@@ -1576,22 +1631,72 @@ impl Gfx {
                     },
                     &outline,
                 );
-                let inset = stroke * 2.0;
-                let room = body_right - 2.0 * inset;
+                let inset = if show_percentage {
+                    stroke * 1.5
+                } else {
+                    stroke * 2.0
+                };
+                let room = (body_right - 2.0 * inset).max(0.0);
+                let fill_right = inset + room * f32::from(clamped) / 100.0;
                 dc.FillRoundedRectangle(
                     &D2D1_ROUNDED_RECT {
                         rect: D2D_RECT_F {
                             left: inset,
                             top: inset,
-                            right: inset + room * f32::from(percent.min(100)) / 100.0,
+                            right: fill_right,
                             bottom: height - inset,
                         },
-                        radiusX: 1.5 * scale,
-                        radiusY: 1.5 * scale,
+                        radiusX: if show_percentage {
+                            2.0 * scale
+                        } else {
+                            1.5 * scale
+                        },
+                        radiusY: if show_percentage {
+                            2.0 * scale
+                        } else {
+                            1.5 * scale
+                        },
                     },
                     &fill,
                 );
-                if charging {
+                if let Some(layout) = &label_layout {
+                    let origin = Vector2 {
+                        X: 0.0,
+                        Y: -0.5 * scale,
+                    };
+                    let on_fill_color = if charging || saver || clamped <= 20 {
+                        WHITE
+                    } else if ink.color().r > 0.5 {
+                        rgb(0.08, 0.08, 0.08, 1.0)
+                    } else {
+                        WHITE
+                    };
+                    let on_fill = dc.CreateSolidColorBrush(&on_fill_color, None)?;
+                    let on_empty = dc.CreateSolidColorBrush(&ink.color(), None)?;
+                    dc.PushAxisAlignedClip(
+                        &D2D_RECT_F {
+                            left: 0.0,
+                            top: 0.0,
+                            right: fill_right,
+                            bottom: height,
+                        },
+                        D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                    );
+                    dc.DrawTextLayout(origin, layout, &on_fill, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                    dc.PopAxisAlignedClip();
+
+                    dc.PushAxisAlignedClip(
+                        &D2D_RECT_F {
+                            left: fill_right,
+                            top: 0.0,
+                            right: body_right,
+                            bottom: height,
+                        },
+                        D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                    );
+                    dc.DrawTextLayout(origin, layout, &on_empty, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                    dc.PopAxisAlignedClip();
+                } else if charging {
                     // A bolt over the middle of the body, as on a Mac, with a
                     // clear gap cut around it so it reads over the level.
                     let bolt = dc.GetFactory()?.CreatePathGeometry()?;

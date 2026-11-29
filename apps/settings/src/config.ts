@@ -144,6 +144,8 @@ export interface Config {
   menuBarClockTarget: string | null;
   /** Show seconds in the menu bar clock. */
   menuBarClockSeconds?: boolean;
+  /** Show the battery percentage inside the menu bar battery icon. */
+  menuBarBatteryPercentage?: boolean;
   /** Scroll the mouse wheel over the menu bar to adjust system volume. */
   menuBarScrollVolume?: boolean;
   accessoryBattery: boolean;

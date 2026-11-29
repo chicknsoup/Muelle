@@ -141,6 +141,8 @@ pub struct Config {
     /// Show seconds in the menu bar clock. Off by default to keep idle wake-ups
     /// at once per minute.
     pub menu_bar_clock_seconds: bool,
+    /// Show the battery percentage inside the menu bar battery icon.
+    pub menu_bar_battery_percentage: bool,
     /// Scroll the mouse wheel over the menu bar to adjust system volume.
     pub menu_bar_scroll_volume: bool,
     /// CPU, memory and network speed in the menu bar (issue #64). Off by
@@ -731,6 +733,7 @@ impl Default for Config {
             calendar: true,
             calendar_week_start: WeekStart::Auto,
             menu_bar_clock_seconds: false,
+            menu_bar_battery_percentage: false,
             menu_bar_scroll_volume: true,
             accessory_battery: false,
             weather: false,
@@ -1678,14 +1681,18 @@ mod tests {
     -> Result<(), serde_json::Error> {
         let missing: Config = serde_json::from_str(r#"{}"#)?;
         assert!(!missing.menu_bar_clock_seconds);
+        assert!(!missing.menu_bar_battery_percentage);
         assert!(missing.menu_bar_scroll_volume);
 
-        let custom: Config =
-            serde_json::from_str(r#"{"menuBarClockSeconds":true,"menuBarScrollVolume":false}"#)?;
+        let custom: Config = serde_json::from_str(
+            r#"{"menuBarClockSeconds":true,"menuBarBatteryPercentage":true,"menuBarScrollVolume":false}"#,
+        )?;
         assert!(custom.menu_bar_clock_seconds);
+        assert!(custom.menu_bar_battery_percentage);
         assert!(!custom.menu_bar_scroll_volume);
         let value = serde_json::to_value(&custom)?;
         assert_eq!(value["menuBarClockSeconds"], true);
+        assert_eq!(value["menuBarBatteryPercentage"], true);
         assert_eq!(value["menuBarScrollVolume"], false);
         assert_eq!(serde_json::from_value::<Config>(value)?, custom);
         Ok(())
