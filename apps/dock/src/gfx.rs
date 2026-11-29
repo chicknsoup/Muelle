@@ -59,13 +59,15 @@ use windows::{
                 D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device,
             },
             DirectWrite::{
-                DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-                DWRITE_READING_DIRECTION_RIGHT_TO_LEFT, DWRITE_TEXT_ALIGNMENT_CENTER,
-                DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS, DWRITE_TRIMMING,
-                DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
-                DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout,
+                DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_FEATURE,
+                DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, DWRITE_FONT_STRETCH_NORMAL,
+                DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_MEASURING_MODE_NATURAL,
+                DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_READING_DIRECTION_RIGHT_TO_LEFT,
+                DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS,
+                DWRITE_TEXT_RANGE, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, IDWriteFactory,
+                IDWriteTextFormat, IDWriteTextLayout,
             },
             Dxgi::{Common::DXGI_FORMAT_B8G8R8A8_UNORM, IDXGIDevice},
         },
@@ -1134,6 +1136,18 @@ impl Gfx {
         self.text_brush_sized(text, scale, 13.0, bold, ink)
     }
 
+    /// Plain text with OpenType tabular figures (`tnum`) so changing digits
+    /// keep a fixed advance width (menu bar clock).
+    pub fn text_brush_tabular(
+        &self,
+        text: &str,
+        scale: f32,
+        bold: bool,
+        ink: Ink,
+    ) -> Result<LabelBrush> {
+        self.draw_text_brush(text, scale, 13.0, bold, ink, None, true)
+    }
+
     /// Text at a chosen logical font size for the expanded usage panel.
     pub fn text_brush_sized(
         &self,
@@ -1143,7 +1157,7 @@ impl Gfx {
         bold: bool,
         ink: Ink,
     ) -> Result<LabelBrush> {
-        self.draw_text_brush(text, scale, font_size, bold, ink, None)
+        self.draw_text_brush(text, scale, font_size, bold, ink, None, false)
     }
 
     /// Single line, elided to the available physical width.
@@ -1156,9 +1170,10 @@ impl Gfx {
         ink: Ink,
         max_width: f32,
     ) -> Result<LabelBrush> {
-        self.draw_text_brush(text, scale, font_size, bold, ink, Some(max_width))
+        self.draw_text_brush(text, scale, font_size, bold, ink, Some(max_width), false)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn draw_text_brush(
         &self,
         text: &str,
@@ -1167,6 +1182,7 @@ impl Gfx {
         bold: bool,
         ink: Ink,
         fitted: Option<f32>,
+        tabular: bool,
     ) -> Result<LabelBrush> {
         let mut utf16: Vec<u16> = text.encode_utf16().collect();
         if fitted.is_some() {
@@ -1197,6 +1213,20 @@ impl Gfx {
             let layout = self
                 .dwrite
                 .CreateTextLayout(&utf16, &format, max_width, 256.0)?;
+            if tabular && !utf16.is_empty() {
+                let typography = self.dwrite.CreateTypography()?;
+                typography.AddFontFeature(DWRITE_FONT_FEATURE {
+                    nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
+                    parameter: 1,
+                })?;
+                layout.SetTypography(
+                    &typography,
+                    DWRITE_TEXT_RANGE {
+                        startPosition: 0,
+                        length: utf16.len() as u32,
+                    },
+                )?;
+            }
             if fitted.is_some() {
                 layout.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
                 let ellipsis = self.dwrite.CreateEllipsisTrimmingSign(&format)?;
@@ -1941,6 +1971,33 @@ mod recovery_tests {
         assert_eq!(ERRORS.load(Ordering::Relaxed), 1);
         gfx.draw_surface(2, 2, |_| Ok(()))?;
         gfx.check_device()?;
+        Ok(())
+    }
+
+    #[test]
+    fn tabular_text_brush_keeps_constant_width_across_digits() -> Result<()> {
+        let _queue = unsafe {
+            CreateDispatcherQueueController(DispatcherQueueOptions {
+                dwSize: size_of::<DispatcherQueueOptions>() as u32,
+                threadType: DQTYPE_THREAD_CURRENT,
+                apartmentType: DQTAT_COM_STA,
+            })?
+        };
+        let gfx = Gfx::new()?;
+        let baseline = gfx
+            .text_brush_tabular("Sun 29 Nov  11:11:11", 1.0, false, Ink::Dark)?
+            .width;
+        for sample in [
+            "Sun 29 Nov  00:00:00",
+            "Sun 29 Nov  12:34:56",
+            "Sun 29 Nov  23:59:59",
+            "Sun 29 Nov  88:88:88",
+        ] {
+            let width = gfx
+                .text_brush_tabular(sample, 1.0, false, Ink::Dark)?
+                .width;
+            assert_eq!(width, baseline, "width drifted for {sample}");
+        }
         Ok(())
     }
 }

@@ -700,6 +700,33 @@ impl Drop for ExitAnimation {
     }
 }
 
+/// Widest the clock has been for the current scale and text shape (all digits
+/// normalized), so even fallback fonts without OpenType `tnum` cannot shift
+/// status icons to the left when seconds tick.
+#[derive(Default)]
+struct ClockWidthCache {
+    scale: f32,
+    shape: String,
+    width: f32,
+}
+
+impl ClockWidthCache {
+    fn stabilize(&mut self, scale: f32, clock: &str, width: f32) -> f32 {
+        let shape: String = clock
+            .chars()
+            .map(|ch| if ch.is_numeric() { '0' } else { ch })
+            .collect();
+        if self.scale != scale || self.shape != shape {
+            self.scale = scale;
+            self.shape = shape;
+            self.width = width;
+        } else {
+            self.width = self.width.max(width);
+        }
+        self.width
+    }
+}
+
 pub struct MenuBar {
     bluetooth: Option<bluetooth::Monitor>,
     /// The volume slider while it shows, to fold it away when it goes.
@@ -727,6 +754,8 @@ pub struct MenuBar {
     /// Widest each monitor column has been at this scale: digits changing
     /// width must not shift the rest of the bar every two seconds.
     monitor_widths: (f32, [f32; 2]),
+    /// Stable slot width for the clock at the current scale and text shape.
+    clock_width: ClockWidthCache,
     hwnd: HWND,
     _target: DesktopWindowTarget,
     /// Stable parent: content refreshes must not restart reveal animations.
@@ -1579,6 +1608,7 @@ impl MenuBar {
             monitor: None,
             monitor_reading: muelle_shell::monitor::Reading::default(),
             monitor_widths: (0.0, [0.0; 2]),
+            clock_width: ClockWidthCache::default(),
             hwnd,
             _target: target,
             surface,
@@ -3511,10 +3541,11 @@ impl MenuBar {
                 Action::Notifications,
             ));
         }
-        items.push((
-            gfx.text_brush(&look.clock, scale, false, ink)?,
-            Action::Clock,
-        ));
+        let clock_brush = gfx.text_brush_tabular(&look.clock, scale, false, ink)?;
+        let clock_slot_width = self
+            .clock_width
+            .stabilize(scale, &look.clock, clock_brush.width);
+        items.push((clock_brush, Action::Clock));
         items.push((gfx.control_center_brush(scale, ink)?, Action::QuickSettings));
         // Privacy indicators, as the Windows tray shows them: something is
         // using the microphone or camera right now.
@@ -3613,7 +3644,12 @@ impl MenuBar {
                 place(&layers, label, right)?;
                 right -= px(6.0);
             }
-            let left = right - item.width;
+            let slot_width = if *action == Action::Clock {
+                clock_slot_width
+            } else {
+                item.width
+            };
+            let left = right - slot_width;
             let open = *action == Action::Sound && look.panel == Some(Island::Volume);
             if look.held == Some(*action) || open {
                 // As macOS marks the item whose panel is open.
@@ -3623,14 +3659,15 @@ impl MenuBar {
                     &layers,
                     left - inset,
                     px(3.0),
-                    item.width + inset * 2.0,
+                    slot_width + inset * 2.0,
                     height - px(6.0),
                     (height - px(6.0)) / 2.0,
                     pressed_fill(look.light),
                     None,
                 )?;
             }
-            place(&layers, item, left)?;
+            let visual_left = right - item.width;
+            place(&layers, item, visual_left)?;
             if *action == Action::Sound {
                 speaker = Some((left, left + item.width));
             }
@@ -7797,5 +7834,21 @@ mod mascot_tests {
         assert_eq!(volume_level(66), 2);
         assert_eq!(volume_level(67), 3);
         assert_eq!(volume_level(100), 3);
+    }
+
+    #[test]
+    fn clock_width_cache_holds_peak_for_same_shape_and_resets_on_format_or_scale_change() {
+        let mut cache = ClockWidthCache::default();
+        assert_eq!(cache.stabilize(1.0, "Sun 29 Nov  13:53:48", 120.0), 120.0);
+        // Narrower digits in the same shape keep the peak width.
+        assert_eq!(cache.stabilize(1.0, "Sun 29 Nov  13:53:11", 116.0), 120.0);
+        // Wider digits expand the slot.
+        assert_eq!(cache.stabilize(1.0, "Sun 29 Nov  13:53:88", 122.0), 122.0);
+        // Toggling seconds off changes the shape and shrinks back.
+        assert_eq!(cache.stabilize(1.0, "Sun 29 Nov  13:53", 102.0), 102.0);
+        // Changing DPI scale resets the cached width.
+        assert_eq!(cache.stabilize(1.5, "Sun 29 Nov  13:53", 153.0), 153.0);
+        // Changing the date resets the cached width.
+        assert_eq!(cache.stabilize(1.5, "Mon 30 Nov  00:00", 150.0), 150.0);
     }
 }
