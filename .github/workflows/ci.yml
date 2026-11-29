@@ -24,6 +24,9 @@ jobs:
           cache: pnpm
           cache-dependency-path: apps/settings/pnpm-lock.yaml
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ci
+          cache-on-failure: true
 
       # The settings app embeds its built front end at compile time.
       - name: Build and test settings UI

@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "apps/dock", "apps/settings/src-tauri", "spikes"]
 
 [workspace.package]
-version = "0.3.1"
+version = "0.3.2"
 edition = "2024"
 license = "MIT"
 
@@ -25,8 +25,7 @@ unwrap_used = "warn"
 expect_used = "warn"
 
 [profile.release]
-lto = true
-codegen-units = 1
+lto = "thin"
 strip = true
 # Un fallo cierra el proceso sin más: el guardián devuelve la barra de tareas.
 panic = "abort"
