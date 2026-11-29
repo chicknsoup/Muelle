@@ -52,7 +52,7 @@ const CAPTION_INSET: f32 = 8.0;
 const PREVIEW_INSET: f32 = 4.0;
 const CLOSE_BUTTON_GAP: f32 = 4.0;
 const OPEN_SECONDS: f32 = 0.2;
-const LEAVE_DELAY: Duration = Duration::from_millis(220);
+const LEAVE_DELAY: Duration = Duration::from_millis(350);
 
 /// Pure layout shared by rendering and hit testing, including negative-origin
 /// monitors. Overflow is paged instead of shrinking previews to unreadable sizes.
@@ -151,27 +151,27 @@ impl MultiWindowLayout {
         if contains(self.bounds, point) || contains(anchor, point) {
             return true;
         }
-        // Widen towards the whole picker: a diagonal path to an outer card
-        // must stay connected, even when the picker is clamped to a screen edge.
-        // The narrow end still belongs only to the source icon.
+        // Widen towards the whole picker from the far edge of the source icon
+        // so fast diagonal paths from anywhere on the icon (even crossing the
+        // top of neighbouring dock icons) stay inside the handoff area.
         match self.edge {
             DockEdge::Bottom => in_handoff(
                 (point.x, point.y),
                 (anchor.left, anchor.right),
                 (self.bounds.left, self.bounds.right),
-                (anchor.top, self.bounds.bottom),
+                (anchor.bottom, self.bounds.bottom),
             ),
             DockEdge::Left => in_handoff(
                 (point.y, point.x),
                 (anchor.top, anchor.bottom),
                 (self.bounds.top, self.bounds.bottom),
-                (anchor.right, self.bounds.left),
+                (anchor.left, self.bounds.left),
             ),
             DockEdge::Right => in_handoff(
                 (point.y, point.x),
                 (anchor.top, anchor.bottom),
                 (self.bounds.top, self.bounds.bottom),
-                (anchor.left, self.bounds.right),
+                (anchor.right, self.bounds.right),
             ),
         }
     }

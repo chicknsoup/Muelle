@@ -63,12 +63,28 @@ impl App {
 
     pub(super) fn aim_preview(&mut self) {
         let target = self.preview_target().map(|(id, _)| id);
-        if self
-            .preview
-            .as_ref()
-            .is_some_and(|picker| target.is_none_or(|id| id == picker.app_id))
-            || target == self.preview_candidate.as_deref() && self.preview.is_none()
-        {
+        if let Some(picker) = &self.preview {
+            if target.is_none_or(|id| id == picker.app_id) {
+                if self.preview_candidate.take().is_some() {
+                    // SAFETY: The timer belongs to our UI window.
+                    unsafe {
+                        let _ = KillTimer(Some(self.input), PREVIEW_TIMER);
+                    }
+                }
+                return;
+            }
+            // Do not dismiss the open preview immediately when the pointer
+            // brushes past an adjacent dock icon on a fast diagonal path to a
+            // preview card; only switch after dwelling on the new icon.
+            if target == self.preview_candidate.as_deref() {
+                return;
+            }
+            self.preview_candidate = target.map(str::to_owned);
+            // SAFETY: The timer belongs to our UI window.
+            unsafe { SetTimer(Some(self.input), PREVIEW_TIMER, PREVIEW_DWELL_MS, None) };
+            return;
+        }
+        if target == self.preview_candidate.as_deref() {
             return;
         }
         let candidate = target.map(str::to_owned);
@@ -100,7 +116,7 @@ impl App {
             self.close_preview();
             return Ok(());
         }
-        if self.preview.is_some() {
+        if self.preview_candidate.is_none() {
             return Ok(());
         }
         // SAFETY: End the one-shot dwell before creating the preview.
@@ -110,6 +126,13 @@ impl App {
         let Some(candidate) = self.preview_candidate.take() else {
             return Ok(());
         };
+        if self
+            .preview
+            .as_ref()
+            .is_some_and(|picker| picker.app_id == candidate)
+        {
+            return Ok(());
+        }
         let Some((id, index)) = self.preview_target() else {
             return Ok(());
         };
