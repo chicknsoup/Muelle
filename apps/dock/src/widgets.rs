@@ -10,7 +10,7 @@ use anyhow::Result;
 use muelle_config::{Hotkey, WidgetItem, WidgetKind, WidgetSize, WidgetsConfig};
 use muelle_shell::{
     monitor::{Reading, Sampler},
-    system::{accent_color, primary_monitor},
+    system::{accent_color, monitor_at, monitor_rects, primary_monitor},
 };
 use windows::{
     UI::{
@@ -282,7 +282,7 @@ impl WidgetHost {
         OVERLAY_ACTIVE.store(open, Ordering::Relaxed);
         if open {
             if self.scrim.is_none() {
-                self.scrim = create_scrim(self.screen);
+                self.scrim = create_scrim(virtual_screen_bounds(self.screen));
             }
             for win in &self.windows {
                 // SAFETY: Raises our own widget window above the scrim.
@@ -393,12 +393,20 @@ impl WidgetHost {
         let (w_lp, h_lp) = item.size.dimensions();
         let w = (w_lp * self.scale).round() as i32;
         let h = (h_lp * self.scale).round() as i32;
-        let max_x = (self.work_area.right - w).max(self.work_area.left);
-        let max_y = (self.work_area.bottom - h).max(self.work_area.top);
-        let left = (self.work_area.left + (item.x as f32 * self.scale).round() as i32)
-            .clamp(self.work_area.left, max_x);
-        let top = (self.work_area.top + (item.y as f32 * self.scale).round() as i32)
-            .clamp(self.work_area.top, max_y);
+        let raw_left = self.work_area.left + (item.x as f32 * self.scale).round() as i32;
+        let raw_top = self.work_area.top + (item.y as f32 * self.scale).round() as i32;
+        let center = POINT {
+            x: raw_left + w / 2,
+            y: raw_top + h / 2,
+        };
+        let (left, top) = if let Some(wa) = connected_work_area_at(center) {
+            let max_x = (wa.right - w).max(wa.left);
+            let max_y = (wa.bottom - h).max(wa.top);
+            (raw_left.clamp(wa.left, max_x), raw_top.clamp(wa.top, max_y))
+        } else {
+            // Keep the saved coordinates untouched when that display is disconnected.
+            (raw_left, raw_top)
+        };
         RECT {
             left,
             top,
@@ -514,14 +522,10 @@ impl WidgetHost {
         drag.moved = true;
         let w = self.windows[idx].bounds.right - self.windows[idx].bounds.left;
         let h = self.windows[idx].bounds.bottom - self.windows[idx].bounds.top;
-        let left = (drag.start_origin.0 + dx).clamp(
-            self.work_area.left,
-            (self.work_area.right - w).max(self.work_area.left),
-        );
-        let top = (drag.start_origin.1 + dy).clamp(
-            self.work_area.top,
-            (self.work_area.bottom - h).max(self.work_area.top),
-        );
+        let bounds = virtual_screen_bounds(self.work_area);
+        let left =
+            (drag.start_origin.0 + dx).clamp(bounds.left, (bounds.right - w).max(bounds.left));
+        let top = (drag.start_origin.1 + dy).clamp(bounds.top, (bounds.bottom - h).max(bounds.top));
         self.windows[idx].bounds = RECT {
             left,
             top,
@@ -1500,6 +1504,37 @@ fn weekday_monday_zero(year: i32, month: u32, day: u32) -> u32 {
         (y + y / 4 - y / 100 + y / 400 + T[(month as usize).saturating_sub(1)] + day as i32)
             .rem_euclid(7) as u32;
     (sun_zero + 6) % 7
+}
+
+/// Union bounding rectangle of all connected monitors, falling back to `fallback`.
+fn virtual_screen_bounds(fallback: RECT) -> RECT {
+    let rects = monitor_rects();
+    let Some(first) = rects.first().copied() else {
+        return fallback;
+    };
+    rects.into_iter().skip(1).fold(first, |acc, r| RECT {
+        left: acc.left.min(r.left),
+        top: acc.top.min(r.top),
+        right: acc.right.max(r.right),
+        bottom: acc.bottom.max(r.bottom),
+    })
+}
+
+/// Work area of the connected monitor actually containing `point`, or `None`
+/// if `point` lies on a currently disconnected display.
+fn connected_work_area_at(point: POINT) -> Option<RECT> {
+    let contains = monitor_rects()
+        .into_iter()
+        .any(|r| point.x >= r.left && point.x < r.right && point.y >= r.top && point.y < r.bottom);
+    if !contains {
+        return None;
+    }
+    monitor_at(point).map(|m| RECT {
+        left: m.work_left,
+        top: m.work_top,
+        right: m.work_right,
+        bottom: m.work_bottom,
+    })
 }
 
 #[cfg(test)]
