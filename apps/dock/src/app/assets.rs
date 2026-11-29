@@ -34,7 +34,12 @@ impl App {
         if self.placeholder.is_none() {
             self.placeholder = self.gfx.placeholder_brush(wanted, light).ok();
         }
-        for entry in &self.entries {
+        let all_entries = if self.config.dock_displays == muelle_config::DockDisplays::PerMonitor {
+            self.entries_for_monitor(None)
+        } else {
+            self.entries.clone()
+        };
+        for entry in &all_entries {
             let Some(id) = entry.id.as_ref() else {
                 continue;
             };
@@ -168,16 +173,18 @@ impl App {
                 },
             );
         }
-        let entries = &self.entries;
-        self.assets
-            .retain(|id, _| entries.iter().any(|entry| entry.id.as_ref() == Some(id)));
+        self.assets.retain(|id, _| {
+            all_entries
+                .iter()
+                .any(|entry| entry.id.as_ref() == Some(id))
+        });
         let windows = &self.windows;
         let explorer = explorer_id();
         // The apps in groups keep their icons: their group's tile and its
         // unfolded view draw them.
         self.icons.retain(|id| {
             id == explorer
-                || entries.iter().any(|entry| {
+                || all_entries.iter().any(|entry| {
                     entry.id.as_deref() == Some(id) || entry.members.iter().any(|app| app == id)
                 })
                 || windows.iter().any(|window| window.app_id == id)

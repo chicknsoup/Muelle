@@ -988,6 +988,7 @@ impl WinKeyState {
         want_start_menu: bool,
         fullscreen: bool,
         async_mods: (bool, bool, bool),
+        async_win: bool,
     ) -> WinKeyAction {
         if injected {
             return WinKeyAction::Pass;
@@ -1034,6 +1035,15 @@ impl WinKeyState {
 
         if !down || Self::is_modifier(vk) {
             return WinKeyAction::Pass;
+        }
+
+        // Recover if a prior Win key-up was lost (e.g. Win+L lock screen, UAC,
+        // or elevated window): when we didn't swallow Win down, the OS key
+        // state is the ground truth.
+        if self.win_down && !self.held && !async_win {
+            self.win_down = false;
+            self.other_key = false;
+            self.swallowed_combo = false;
         }
 
         if self.win_down {
@@ -1423,11 +1433,15 @@ pub(super) unsafe extern "system" fn low_level_keyboard_proc(
                 HOOK_FULLSCREEN.load(Ordering::Relaxed)
             };
             // SAFETY: Read-only modifier key queries.
-            let async_mods = unsafe {
+            let (async_mods, async_win) = unsafe {
                 (
-                    GetAsyncKeyState(i32::from(VK_CONTROL.0)) < 0,
-                    GetAsyncKeyState(i32::from(VK_MENU.0)) < 0,
-                    GetAsyncKeyState(i32::from(VK_SHIFT.0)) < 0,
+                    (
+                        GetAsyncKeyState(i32::from(VK_CONTROL.0)) < 0,
+                        GetAsyncKeyState(i32::from(VK_MENU.0)) < 0,
+                        GetAsyncKeyState(i32::from(VK_SHIFT.0)) < 0,
+                    ),
+                    GetAsyncKeyState(i32::from(VK_LWIN.0)) < 0
+                        || GetAsyncKeyState(i32::from(VK_RWIN.0)) < 0,
                 )
             };
             let action = WIN_KEY_STATE
@@ -1442,6 +1456,7 @@ pub(super) unsafe extern "system" fn low_level_keyboard_proc(
                         want_start_menu,
                         fullscreen,
                         async_mods,
+                        async_win,
                     )
                 })
                 .unwrap_or(WinKeyAction::Pass);
@@ -1654,7 +1669,13 @@ pub(super) unsafe extern "system" fn wndproc(
             with_app("Alt+Tab", App::check_task_switcher);
         }
         WM_TIMER if w.0 == FULLSCREEN_TIMER => {
-            with_app("pantalla completa", App::update_fullscreen);
+            with_app("pantalla completa", |app| {
+                app.update_fullscreen()?;
+                if app.config.dock_displays == muelle_config::DockDisplays::PerMonitor {
+                    app.sync()?;
+                }
+                Ok(())
+            });
         }
         WM_TIMER if w.0 == SPRING_TIMER => {
             with_app_then("arrastre sobre una app", App::spring_open);
@@ -1705,6 +1726,9 @@ pub(super) unsafe extern "system" fn wndproc(
         WM_TIMER if w.0 == BREAK_TIMER => with_app("descanso", App::break_tick),
         // Unlocked: maybe the first time today (see `App::welcome`).
         WM_WTSSESSION_CHANGE if w.0 == WTS_SESSION_LOCK as usize => {
+            if let Ok(mut state) = WIN_KEY_STATE.lock() {
+                *state = WinKeyState::new();
+            }
             with_app("pausar mascota", |app| {
                 app.companion_locked(true);
                 app.weather_locked(true);
@@ -1712,6 +1736,9 @@ pub(super) unsafe extern "system" fn wndproc(
             });
         }
         WM_WTSSESSION_CHANGE if w.0 == WTS_SESSION_UNLOCK as usize => {
+            if let Ok(mut state) = WIN_KEY_STATE.lock() {
+                *state = WinKeyState::new();
+            }
             with_app("desbloqueo", |app| {
                 app.companion_locked(false);
                 app.weather_locked(false);
@@ -1973,63 +2000,73 @@ mod backdrop_tests {
 
         // Lone Win tap -> toggles Start Menu with VK_MASK
         assert_eq!(
-            st.handle(lwin, true, false, false, true, true, false, no_mods),
+            st.handle(lwin, true, false, false, true, true, false, no_mods, true),
             WinKeyAction::Pass
         );
         assert_eq!(
-            st.handle(lwin, false, true, false, true, true, false, no_mods),
+            st.handle(lwin, false, true, false, true, true, false, no_mods, false),
             WinKeyAction::MaskAndToggleStart
         );
 
         // Win+E -> passes through without opening Start Menu
         assert_eq!(
-            st.handle(lwin, true, false, false, true, true, false, no_mods),
+            st.handle(lwin, true, false, false, true, true, false, no_mods, true),
             WinKeyAction::Pass
         );
         assert_eq!(
-            st.handle(vk_e, true, false, false, true, true, false, no_mods),
+            st.handle(vk_e, true, false, false, true, true, false, no_mods, true),
             WinKeyAction::Pass
         );
         assert_eq!(
-            st.handle(lwin, false, true, false, true, true, false, no_mods),
+            st.handle(lwin, false, true, false, true, true, false, no_mods, false),
             WinKeyAction::Pass
         );
 
         // Win+D with win_d_genie -> triggers Win+D and masks Win release
         assert_eq!(
-            st.handle(lwin, true, false, false, true, true, false, no_mods),
+            st.handle(lwin, true, false, false, true, true, false, no_mods, true),
             WinKeyAction::Pass
         );
         assert_eq!(
-            st.handle(vk_d, true, false, false, true, true, false, no_mods),
+            st.handle(vk_d, true, false, false, true, true, false, no_mods, true),
             WinKeyAction::TriggerWinD
         );
         assert_eq!(
-            st.handle(lwin, false, true, false, true, true, false, no_mods),
+            st.handle(lwin, false, true, false, true, true, false, no_mods, false),
             WinKeyAction::MaskAndPass
+        );
+
+        // Lost Win key-up (e.g. Win+L / UAC): later typing 'D' must NOT trigger Win+D
+        assert_eq!(
+            st.handle(lwin, true, false, false, true, true, false, no_mods, true),
+            WinKeyAction::Pass
+        );
+        assert_eq!(
+            st.handle(vk_d, true, false, false, true, true, false, no_mods, false),
+            WinKeyAction::Pass
         );
 
         // Injected keys are ignored
         assert_eq!(
-            st.handle(lwin, true, false, true, true, true, false, no_mods),
+            st.handle(lwin, true, false, true, true, true, false, no_mods, false),
             WinKeyAction::Pass
         );
 
         // Fullscreen: lone tap is swallowed silently; Win+E unholds Win
         assert_eq!(
-            st.handle(lwin, true, false, false, true, true, true, no_mods),
+            st.handle(lwin, true, false, false, true, true, true, no_mods, false),
             WinKeyAction::Swallow
         );
         assert_eq!(
-            st.handle(lwin, false, true, false, true, true, true, no_mods),
+            st.handle(lwin, false, true, false, true, true, true, no_mods, false),
             WinKeyAction::Swallow
         );
         assert_eq!(
-            st.handle(lwin, true, false, false, true, true, true, no_mods),
+            st.handle(lwin, true, false, false, true, true, true, no_mods, false),
             WinKeyAction::Swallow
         );
         assert_eq!(
-            st.handle(vk_e, true, false, false, true, true, true, no_mods),
+            st.handle(vk_e, true, false, false, true, true, true, no_mods, false),
             WinKeyAction::UnholdWinAndPass(VK_LWIN.0 as u8)
         );
     }

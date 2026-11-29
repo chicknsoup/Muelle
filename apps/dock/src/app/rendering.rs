@@ -250,10 +250,21 @@ impl App {
         }
         // Rebuild each secondary dock with its monitor's filtered entries.
         let mut rebuilds = Vec::with_capacity(self.secondary_docks.len());
+        let mut missing_assets = false;
         for dock in &self.secondary_docks {
             let entries = self.entries_for_monitor(Some(dock.screen));
+            if entries
+                .iter()
+                .filter_map(|e| e.id.as_ref())
+                .any(|id| !self.assets.contains_key(id))
+            {
+                missing_assets = true;
+            }
             let top_inset = self.menu_bar_inset(dock.screen, edge);
             rebuilds.push((entries, top_inset));
+        }
+        if missing_assets && let Some((scale, look, wanted, edge, icon_style)) = self.assets_for {
+            self.prepare_assets(wanted, scale, look, edge, icon_style);
         }
         for (dock, (entries, top_inset)) in self.secondary_docks.iter_mut().zip(rebuilds) {
             let _ = dock.rebuild(
