@@ -1518,7 +1518,8 @@ pub(super) unsafe extern "system" fn wndproc(
             with_app("cristal del fondo de pantalla", App::refresh_backdrops);
         }
         HEALTH_CHECK => with_app("estado del dispositivo gráfico", |app| {
-            app.gfx.check_device()
+            app.gfx.check_device()?;
+            app.repair_taskbar_if_needed()
         }),
         WM_MOUSEACTIVATE => {
             let mouse = ((l.0 >> 16) & 0xFFFF) as u32;
@@ -1740,6 +1741,8 @@ pub(super) unsafe extern "system" fn wndproc(
                 *state = WinKeyState::new();
             }
             with_app("desbloqueo", |app| {
+                app.taskbar_attempts = 0;
+                app.repair_taskbar_if_needed()?;
                 app.companion_locked(false);
                 app.weather_locked(false);
                 app.weather_resumed()?;

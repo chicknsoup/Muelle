@@ -633,6 +633,18 @@ impl App {
         Ok(None)
     }
 
+    /// Re-hides the Windows taskbar in the background if Explorer recreated it
+    /// or the watchdog temporarily restored it during a UI stall.
+    pub(super) fn repair_taskbar_if_needed(&mut self) -> Result<()> {
+        if self.taskbar_worker.is_none()
+            && self.taskbar_attempts < TASKBAR_MAX_ATTEMPTS
+            && taskbar::needs_visibility_repair()
+        {
+            self.request_taskbar(false)?;
+        }
+        Ok(())
+    }
+
     /// Explorer can block on taking over the taskbar, especially after it
     /// restarts. Coalesce notifications while the worker owns that request.
     pub(super) fn request_taskbar(&mut self, rebuild: bool) -> Result<()> {

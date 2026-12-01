@@ -8,7 +8,7 @@ use muelle_core::{frame::DockEdge, layout::Rect, spring::Spring};
 use muelle_shell::{
     appbar::ABN_FULLSCREENAPP,
     system::{Monitor, monitor_at, monitor_rects, primary_monitor},
-    taskbar, tracker,
+    tracker,
 };
 use windows::{
     Win32::{
@@ -200,12 +200,7 @@ impl App {
     pub(super) fn edge_changed(&mut self) -> Result<()> {
         // Explorer can recreate a secondary taskbar while the dock is running.
         // Check on monitor entry so it is transparent before the edge dwell.
-        if self.config.hides_automatically()
-            && self.taskbar_worker.is_none()
-            && taskbar::needs_visibility_repair()
-        {
-            self.request_taskbar(false)?;
-        }
+        self.repair_taskbar_if_needed()?;
         let (target, wait) = edge_watch::pending();
         let on_dock_edge = matches!(target, Some(EdgeTarget::Dock(screen))
             if self.stage.as_ref().is_some_and(|stage| stage.key.screen == screen));
