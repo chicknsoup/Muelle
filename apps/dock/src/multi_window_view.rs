@@ -22,10 +22,10 @@ use windows::{
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, HWND_TOPMOST,
                 IDC_ARROW, KillTimer, LoadCursorW, MA_NOACTIVATE, RegisterClassW, SWP_NOACTIVATE,
-                SWP_SHOWWINDOW, SetTimer, SetWindowPos, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP,
-                WM_MOUSEACTIVATE, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
-                WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-                WS_POPUP,
+                SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetTimer, SetWindowPos, WM_LBUTTONDOWN,
+                WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEWHEEL, WM_RBUTTONUP,
+                WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+                WS_EX_TOPMOST, WS_POPUP,
             },
         },
     },
@@ -63,6 +63,7 @@ struct MultiWindowLayout {
     per_page: usize,
     /// The screen edge the dock is on: the view opens away from it.
     edge: DockEdge,
+    scale: f32,
 }
 
 impl MultiWindowLayout {
@@ -121,6 +122,7 @@ impl MultiWindowLayout {
             cards,
             per_page,
             edge,
+            scale,
         }
     }
 
@@ -147,7 +149,33 @@ impl MultiWindowLayout {
         })
     }
 
+    fn padded_anchor(&self, anchor: RECT) -> RECT {
+        let along = (8.0 * self.scale).round() as i32;
+        let outward = (24.0 * self.scale).round() as i32;
+        match self.edge {
+            DockEdge::Bottom => RECT {
+                left: (anchor.left - along).max(self.screen.left),
+                top: anchor.top,
+                right: (anchor.right + along).min(self.screen.right),
+                bottom: (anchor.bottom + outward).min(self.screen.bottom),
+            },
+            DockEdge::Left => RECT {
+                left: (anchor.left - outward).max(self.screen.left),
+                top: (anchor.top - along).max(self.screen.top),
+                right: anchor.right,
+                bottom: (anchor.bottom + along).min(self.screen.bottom),
+            },
+            DockEdge::Right => RECT {
+                left: anchor.left,
+                top: (anchor.top - along).max(self.screen.top),
+                right: (anchor.right + outward).min(self.screen.right),
+                bottom: (anchor.bottom + along).min(self.screen.bottom),
+            },
+        }
+    }
+
     fn keeps_open(&self, anchor: RECT, point: POINT) -> bool {
+        let anchor = self.padded_anchor(anchor);
         if contains(self.bounds, point) || contains(anchor, point) {
             return true;
         }
@@ -231,6 +259,7 @@ struct Card {
 
 pub struct MultiWindowView {
     pub app_id: String,
+    pub filter_monitor: Option<RECT>,
     hwnd: HWND,
     target: Option<DesktopWindowTarget>,
     thumbnails: Thumbnails,
@@ -264,6 +293,28 @@ pub struct Anchor {
 }
 
 impl MultiWindowView {
+    pub fn with_monitor(mut self, monitor: Option<RECT>) -> Self {
+        self.filter_monitor = monitor;
+        self
+    }
+
+    /// Keeps the preview above dock windows after the dock repositions its
+    /// input/visual surfaces (for example on mouse leave).
+    pub fn raise(&self) {
+        // SAFETY: Repositions our own owned popup HWND without activating it.
+        unsafe {
+            let _ = SetWindowPos(
+                self.hwnd,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    }
+
     pub fn refresh_backdrops(&self, gfx: &Gfx) -> Result<()> {
         if let Some(target) = &self.target {
             gfx.refresh_backdrops(&target.Root()?.cast()?)?;
@@ -309,6 +360,7 @@ impl MultiWindowView {
         };
         let mut view = Self {
             app_id,
+            filter_monitor: None,
             hwnd,
             target: None,
             thumbnails: Thumbnails::new(hwnd),
@@ -1295,6 +1347,46 @@ mod tests {
             POINT {
                 x: 20,
                 y: anchor.top - 5
+            }
+        ));
+    }
+
+    #[test]
+    fn hovering_icon_padding_and_gap_keeps_preview_open() {
+        let screen = RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
+        let anchor = RECT {
+            left: 900,
+            top: 1000,
+            right: 960,
+            bottom: 1060,
+        };
+        let layout = MultiWindowLayout::new(screen, anchor, DockEdge::Bottom, 1.0, 2);
+        // Bottom padding / float margin below the icon, still inside dock hover area.
+        assert!(layout.keeps_open(
+            anchor,
+            POINT {
+                x: 930,
+                y: anchor.bottom + 12,
+            }
+        ));
+        // Adjacent gap beside the icon, still mapped to the same icon by dock hit testing.
+        assert!(layout.keeps_open(
+            anchor,
+            POINT {
+                x: anchor.left - 5,
+                y: 1030,
+            }
+        ));
+        assert!(layout.keeps_open(
+            anchor,
+            POINT {
+                x: anchor.right + 5,
+                y: 1030,
             }
         ));
     }

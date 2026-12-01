@@ -28,6 +28,31 @@ enum PreviewSource {
 }
 
 impl App {
+    pub(super) fn preview_windows_for(
+        &self,
+        id: &str,
+        filter_monitor: Option<windows::Win32::Foundation::RECT>,
+    ) -> Vec<isize> {
+        if let Some(hwnd) = window_of(id) {
+            return self
+                .windows
+                .iter()
+                .any(|w| w.hwnd == hwnd)
+                .then_some(hwnd)
+                .into_iter()
+                .collect();
+        }
+        let mut list = self.preview_order.windows_of(&self.windows, id);
+        if let Some(m) = filter_monitor {
+            list.retain(|&hwnd| {
+                self.windows
+                    .iter()
+                    .any(|w| w.hwnd == hwnd && w.monitor == m)
+            });
+        }
+        list
+    }
+
     fn preview_target(&self) -> Option<(&str, usize, PreviewSource)> {
         if self.menu_open
             || self.weather.popup.is_some()
@@ -217,34 +242,25 @@ impl App {
                 )
             }
         };
-        let windows = if let Some(hwnd) = window_of(&candidate) {
-            vec![hwnd]
-        } else {
-            let mut list = self.preview_order.windows_of(&self.windows, &candidate);
-            if let Some(m) = filter_monitor {
-                list.retain(|&hwnd| {
-                    self.windows
-                        .iter()
-                        .any(|w| w.hwnd == hwnd && w.monitor == m)
-                });
-            }
-            list
-        };
+        let windows = self.preview_windows_for(&candidate, filter_monitor);
         if windows.is_empty() {
             return Ok(());
         }
-        self.preview = Some(MultiWindowView::show(
-            &self.gfx,
-            candidate,
-            windows,
-            &multi_window_view::Anchor {
-                icon: anchor,
-                screen,
-                edge,
-            },
-            scale,
-            theme,
-        )?);
+        self.preview = Some(
+            MultiWindowView::show(
+                &self.gfx,
+                candidate,
+                windows,
+                &multi_window_view::Anchor {
+                    icon: anchor,
+                    screen,
+                    edge,
+                },
+                scale,
+                theme,
+            )?
+            .with_monitor(filter_monitor),
+        );
         if let PreviewSource::Secondary(dock_idx) = source
             && let Some(dock) = self.secondary_docks.get_mut(dock_idx)
         {
