@@ -959,11 +959,9 @@ impl App {
         let monitors_before: Vec<(isize, RECT)> =
             self.windows.iter().map(|w| (w.hwnd, w.monitor)).collect();
         let attention_changed = self.read_windows();
-        if self
-            .preview
-            .as_ref()
-            .is_some_and(|view| !view.matches(&self.windows_of(&view.app_id)))
-        {
+        if self.preview.as_ref().is_some_and(|view| {
+            !view.matches(&self.preview_windows_for(&view.app_id, view.filter_monitor))
+        }) {
             self.close_preview();
         }
         let windows = &self.windows;

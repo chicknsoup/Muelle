@@ -210,7 +210,11 @@ impl App {
             muelle_shell::log::line(&format!("actualización de la barra superior: {error:#}"));
         }
         self.refresh_dock()?;
-        self.sync_secondary_docks()
+        self.sync_secondary_docks()?;
+        if let Some(preview) = &self.preview {
+            preview.raise();
+        }
+        Ok(())
     }
 
     pub(super) fn sync_secondary_docks(&mut self) -> Result<()> {
@@ -698,6 +702,9 @@ impl App {
         place(self.input, input_zone, visible)?;
         if let Some(card) = &self.weather.card {
             card.raise();
+        }
+        if let Some(preview) = &self.preview {
+            preview.raise();
         }
         Ok(())
     }
