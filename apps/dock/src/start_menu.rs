@@ -3,14 +3,23 @@
 //! Exists only while open: closing drops the HWND, DirectComposition visuals,
 //! drawing surface, and session icon cache so idle RAM overhead stays zero.
 
-use std::collections::HashMap;
-use std::path::Path;
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicIsize, Ordering},
+        mpsc::{self, Receiver, SyncSender},
+    },
+    thread,
+};
 
 use anyhow::Result;
 use muelle_core::frame::DockEdge;
 use muelle_shell::{
     apps_catalog::{AppCatalogEntry, current_user_name},
     icons::{self, IconImage},
+    power,
 };
 use windows::{
     Foundation::TimeSpan,
@@ -40,6 +49,7 @@ use windows::{
             Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
         },
         System::{
+            Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
             LibraryLoader::GetModuleHandleW,
             Threading::{AttachThreadInput, GetCurrentThreadId},
             WinRT::Composition::ICompositorDesktopInterop,
@@ -51,9 +61,9 @@ use windows::{
             WindowsAndMessaging::{
                 BringWindowToTop, CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos,
                 GetForegroundWindow, GetWindowThreadProcessId, HWND_TOPMOST, IDC_ARROW, IDC_IBEAM,
-                KillTimer, LoadCursorW, RegisterClassW, SWP_SHOWWINDOW, SetCursor,
-                SetForegroundWindow, SetTimer, SetWindowPos, WA_INACTIVE, WM_ACTIVATE, WM_CHAR,
-                WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+                KillTimer, LoadCursorW, PostMessageW, RegisterClassW, SWP_SHOWWINDOW, SetCursor,
+                SetForegroundWindow, SetTimer, SetWindowPos, WA_INACTIVE, WM_ACTIVATE, WM_APP,
+                WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
                 WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
                 WS_EX_TOPMOST, WS_POPUP,
             },
@@ -85,8 +95,12 @@ const DOCK_GAP: f32 = 14.0;
 /// smoothly into place without clipping against the HWND edge.
 const SLIDE_TRAVEL: f32 = 48.0;
 const ICON_FETCH_PX: u32 = 96;
+const ICON_QUEUE_CAPACITY: usize = 64;
 const CARET_TIMER: usize = 1;
 const CARET_BLINK_MS: u32 = 530;
+const ICON_REPAINT_TIMER: usize = 2;
+const ICON_REPAINT_DELAY_MS: u32 = 25;
+const WM_ICONS_READY: u32 = WM_APP + 1;
 
 const CMD_OPEN: u32 = 1;
 const CMD_ADMIN: u32 = 2;
@@ -160,6 +174,10 @@ pub struct StartMenu {
     selected: usize,
     hovered: Option<Hit>,
     icons: HashMap<String, Option<IconImage>>,
+    pending_icons: HashSet<String>,
+    icon_tx: SyncSender<(String, Option<String>)>,
+    icon_rx: Receiver<(String, Option<IconImage>)>,
+    icon_hwnd: Arc<AtomicIsize>,
     menu_open: bool,
 }
 
@@ -272,6 +290,51 @@ impl StartMenu {
         root.SetOffset(rest_offset)?;
         target.SetRoot(&root)?;
 
+        let (icon_tx, worker_rx) =
+            mpsc::sync_channel::<(String, Option<String>)>(ICON_QUEUE_CAPACITY);
+        let (worker_tx, icon_rx) = mpsc::channel::<(String, Option<IconImage>)>();
+        let icon_hwnd = Arc::new(AtomicIsize::new(hwnd.0 as isize));
+        let notify_hwnd = Arc::clone(&icon_hwnd);
+        let _ = thread::Builder::new()
+            .name("muelle-start-icons".into())
+            .spawn(move || {
+                power::set_thread_efficiency(true);
+                // SAFETY: Worker owns its COM STA apartment for shell icon extraction.
+                let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+                while let Ok((target, exe_path)) = worker_rx.recv() {
+                    let loaded = com
+                        .is_ok()
+                        .then(|| {
+                            icons::load_icon(&target, ICON_FETCH_PX).ok().or_else(|| {
+                                exe_path
+                                    .as_deref()
+                                    .and_then(|p| icons::load_icon(p, ICON_FETCH_PX).ok())
+                            })
+                        })
+                        .flatten();
+                    if worker_tx.send((target, loaded)).is_err() {
+                        break;
+                    }
+                    let target_hwnd = notify_hwnd.load(Ordering::Relaxed);
+                    if target_hwnd != 0 {
+                        // SAFETY: Payload-free notification; `Drop` clears `icon_hwnd`
+                        // before destroying the popup HWND.
+                        unsafe {
+                            let _ = PostMessageW(
+                                Some(HWND(target_hwnd as *mut _)),
+                                WM_ICONS_READY,
+                                WPARAM(0),
+                                LPARAM(0),
+                            );
+                        }
+                    }
+                }
+                if com.is_ok() {
+                    // SAFETY: Balances successful initialization on this worker thread.
+                    unsafe { CoUninitialize() };
+                }
+            });
+
         let mut this = Self {
             hwnd,
             _target: target,
@@ -295,6 +358,10 @@ impl StartMenu {
             selected: 0,
             hovered: None,
             icons: HashMap::new(),
+            pending_icons: HashSet::new(),
+            icon_tx,
+            icon_rx,
+            icon_hwnd,
             menu_open: false,
         };
         this.paint(gfx)?;
@@ -530,7 +597,17 @@ impl StartMenu {
         }
     }
 
-    fn load_visible_icons(&mut self) {
+    fn drain_loaded_icons(&mut self) -> bool {
+        let mut received = false;
+        for (target, loaded) in self.icon_rx.try_iter() {
+            self.pending_icons.remove(&target);
+            self.icons.insert(target, loaded);
+            received = true;
+        }
+        received
+    }
+
+    fn queue_visible_icons(&mut self) {
         let is_grid = self.is_grid_view();
         let scroll = self.scroll;
         let viewport = CONTENT_BOTTOM - CONTENT_TOP;
@@ -547,22 +624,22 @@ impl StartMenu {
                 };
                 bot >= scroll && top <= scroll + viewport
             })
-            .filter(|(_, e)| !self.icons.contains_key(&e.target))
+            .filter(|(_, e)| {
+                !self.icons.contains_key(&e.target) && !self.pending_icons.contains(&e.target)
+            })
             .map(|(_, e)| (e.target.clone(), e.exe_path.clone()))
             .collect();
 
         for (target, exe_path) in targets {
-            let loaded = icons::load_icon(&target, ICON_FETCH_PX).ok().or_else(|| {
-                exe_path
-                    .as_deref()
-                    .and_then(|p| icons::load_icon(p, ICON_FETCH_PX).ok())
-            });
-            self.icons.insert(target, loaded);
+            if self.icon_tx.try_send((target.clone(), exe_path)).is_ok() {
+                self.pending_icons.insert(target);
+            }
         }
     }
 
     fn paint(&mut self, gfx: &Gfx) -> Result<()> {
-        self.load_visible_icons();
+        self.drain_loaded_icons();
+        self.queue_visible_icons();
         let s = self.scale;
         let light = self.light;
         let is_grid = self.is_grid_view();
@@ -1250,6 +1327,26 @@ impl StartMenu {
                     return Ok(Some(StartMenuAction::Close));
                 }
             }
+            WM_ICONS_READY => {
+                if self.drain_loaded_icons() {
+                    // SAFETY: Coalesce rapid icon completions into a single repaint.
+                    unsafe {
+                        let _ = SetTimer(
+                            Some(self.hwnd),
+                            ICON_REPAINT_TIMER,
+                            ICON_REPAINT_DELAY_MS,
+                            None,
+                        );
+                    }
+                }
+            }
+            WM_TIMER if w.0 == ICON_REPAINT_TIMER => {
+                // SAFETY: Owned one-shot coalesce timer on this popup HWND.
+                unsafe {
+                    let _ = KillTimer(Some(self.hwnd), ICON_REPAINT_TIMER);
+                }
+                self.paint(gfx)?;
+            }
             WM_TIMER if w.0 == CARET_TIMER => {
                 self.caret_visible = !self.caret_visible;
                 self.paint(gfx)?;
@@ -1414,9 +1511,11 @@ impl StartMenu {
 
 impl Drop for StartMenu {
     fn drop(&mut self) {
-        // SAFETY: Owned popup HWND and timer created in `StartMenu::open`.
+        self.icon_hwnd.store(0, Ordering::Relaxed);
+        // SAFETY: Owned popup HWND and timers created in `StartMenu::open`.
         unsafe {
             let _ = KillTimer(Some(self.hwnd), CARET_TIMER);
+            let _ = KillTimer(Some(self.hwnd), ICON_REPAINT_TIMER);
             let _ = DestroyWindow(self.hwnd);
         }
     }
@@ -1504,7 +1603,7 @@ fn create_window(rect: RECT) -> Result<HWND> {
 unsafe extern "system" fn start_menu_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match msg {
         WM_ACTIVATE | WM_MOUSEMOVE | WM_MOUSEWHEEL | WM_LBUTTONDOWN | WM_LBUTTONUP
-        | WM_RBUTTONUP | WM_KEYDOWN | WM_CHAR | WM_TIMER => {
+        | WM_RBUTTONUP | WM_KEYDOWN | WM_CHAR | WM_TIMER | WM_ICONS_READY => {
             app::on_start_menu_message(hwnd, msg, w, l);
             LRESULT(0)
         }

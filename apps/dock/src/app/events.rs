@@ -990,14 +990,23 @@ impl WinKeyState {
         async_mods: (bool, bool, bool),
         async_win: bool,
     ) -> WinKeyAction {
+        let is_win = vk == u32::from(VK_LWIN.0) || vk == u32::from(VK_RWIN.0);
         if injected {
+            // Another hook/IME (e.g. UniKey) may re-inject shortcut keys like `E`
+            // during `Win+E`. Ignore our own `VK_MASK` and Win keys, but still
+            // mark `other_key` so releasing `Win` never toggles Start Menu.
+            if self.win_down && !is_win && !Self::is_modifier(vk) && vk != u32::from(VK_MASK) {
+                self.other_key = true;
+            }
             return WinKeyAction::Pass;
         }
         self.track_modifier(vk, down, up);
-        let is_win = vk == u32::from(VK_LWIN.0) || vk == u32::from(VK_RWIN.0);
         if is_win {
             if down {
-                if !self.win_down {
+                // Start a fresh Win press if Win wasn't down, or if a prior Win
+                // key-up was lost (on a fresh physical press `async_win` is false,
+                // whereas on Win key-repeat while held `async_win` is true).
+                if !self.win_down || (!self.held && !async_win) {
                     self.win_down = true;
                     self.other_key = false;
                     self.swallowed_combo = false;
@@ -1033,21 +1042,30 @@ impl WinKeyState {
             return WinKeyAction::Pass;
         }
 
-        if !down || Self::is_modifier(vk) {
+        if Self::is_modifier(vk) {
+            return WinKeyAction::Pass;
+        }
+
+        // Any non-Win, non-modifier key event (down or up) while Win is down
+        // disqualifies a lone Win tap — even if key-down was swallowed by
+        // another hook or `GetAsyncKeyState` lagged on a fast `Win+E`.
+        if self.win_down {
+            self.other_key = true;
+        }
+
+        if !down {
             return WinKeyAction::Pass;
         }
 
         // Recover if a prior Win key-up was lost (e.g. Win+L lock screen, UAC,
-        // or elevated window): when we didn't swallow Win down, the OS key
-        // state is the ground truth.
+        // or elevated window): never trigger Win+D when the OS reports Win is
+        // not held, while keeping `other_key = true` so a subsequent Win repeat
+        // or release cannot falsely open Start Menu.
         if self.win_down && !self.held && !async_win {
-            self.win_down = false;
-            self.other_key = false;
-            self.swallowed_combo = false;
+            return WinKeyAction::Pass;
         }
 
         if self.win_down {
-            self.other_key = true;
             let other_mod =
                 self.ctrl || self.alt || self.shift || async_mods.0 || async_mods.1 || async_mods.2;
             if want_win_d && vk == u32::from(VK_D.0) && !other_mod && !self.held {
@@ -2071,6 +2089,82 @@ mod backdrop_tests {
         assert_eq!(
             st.handle(vk_e, true, false, false, true, true, true, no_mods, false),
             WinKeyAction::UnholdWinAndPass(VK_LWIN.0 as u8)
+        );
+        assert_eq!(
+            st.handle(lwin, false, true, false, true, true, true, no_mods, false),
+            WinKeyAction::Pass
+        );
+
+        // Win+E where E is re-injected by an IME/hook (e.g. UniKey): Win up must not open Start Menu
+        assert_eq!(
+            st.handle(lwin, true, false, false, true, true, false, no_mods, false),
+            WinKeyAction::Pass
+        );
+        assert_eq!(
+            st.handle(vk_e, true, false, true, true, true, false, no_mods, true),
+            WinKeyAction::Pass
+        );
+        assert_eq!(
+            st.handle(vk_e, false, true, true, true, true, false, no_mods, true),
+            WinKeyAction::Pass
+        );
+        assert_eq!(
+            st.handle(lwin, false, true, false, true, true, false, no_mods, false),
+            WinKeyAction::Pass
+        );
+
+        // Win+E where async_win lags on E down and Win repeats while held: Win up must not open Start Menu
+        assert_eq!(
+            st.handle(lwin, true, false, false, true, true, false, no_mods, false),
+            WinKeyAction::Pass
+        );
+        assert_eq!(
+            st.handle(vk_e, true, false, false, true, true, false, no_mods, false),
+            WinKeyAction::Pass
+        );
+        assert_eq!(
+            st.handle(lwin, true, false, false, true, true, false, no_mods, true),
+            WinKeyAction::Pass
+        );
+        assert_eq!(
+            st.handle(vk_e, false, true, false, true, true, false, no_mods, true),
+            WinKeyAction::Pass
+        );
+        assert_eq!(
+            st.handle(lwin, false, true, false, true, true, false, no_mods, false),
+            WinKeyAction::Pass
+        );
+
+        // Win+E where E down was swallowed and only E up arrives: Win up must not open Start Menu
+        assert_eq!(
+            st.handle(lwin, true, false, false, true, true, false, no_mods, false),
+            WinKeyAction::Pass
+        );
+        assert_eq!(
+            st.handle(vk_e, false, true, false, true, true, false, no_mods, true),
+            WinKeyAction::Pass
+        );
+        assert_eq!(
+            st.handle(lwin, false, true, false, true, true, false, no_mods, false),
+            WinKeyAction::Pass
+        );
+
+        // After a lost Win key-up + typing D, a subsequent fresh lone Win tap still opens Start Menu
+        assert_eq!(
+            st.handle(lwin, true, false, false, true, true, false, no_mods, false),
+            WinKeyAction::Pass
+        );
+        assert_eq!(
+            st.handle(vk_d, true, false, false, true, true, false, no_mods, false),
+            WinKeyAction::Pass
+        );
+        assert_eq!(
+            st.handle(lwin, true, false, false, true, true, false, no_mods, false),
+            WinKeyAction::Pass
+        );
+        assert_eq!(
+            st.handle(lwin, false, true, false, true, true, false, no_mods, false),
+            WinKeyAction::MaskAndToggleStart
         );
     }
 }
