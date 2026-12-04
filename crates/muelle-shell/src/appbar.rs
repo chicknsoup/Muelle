@@ -7,6 +7,7 @@ use std::mem::size_of;
 
 use windows::Win32::{
     Foundation::{HWND, RECT},
+    Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromRect},
     UI::Shell::{
         ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS,
         APPBARDATA, SHAppBarMessage,
@@ -15,6 +16,7 @@ use windows::Win32::{
 
 use crate::tray_host;
 
+pub const ABN_POSCHANGED: usize = 1;
 pub const ABN_FULLSCREENAPP: usize = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,6 +71,34 @@ fn granted(edge: Edge, got: RECT, wanted: RECT) -> bool {
     }
 }
 
+/// Whether `work` (the monitor's `rcWork`) still excludes `wanted` along `edge`.
+fn work_area_covers(edge: Edge, work: RECT, wanted: RECT) -> bool {
+    match edge {
+        Edge::Top => work.top >= wanted.bottom,
+        Edge::Bottom => work.bottom <= wanted.top,
+        Edge::Left => work.left >= wanted.right,
+        Edge::Right => work.right <= wanted.left,
+    }
+}
+
+/// Current work area of the monitor containing `rect`, if any.
+fn monitor_work_area(rect: RECT) -> Option<RECT> {
+    // SAFETY: Read-only monitor queries with properly sized `MONITORINFO`.
+    unsafe {
+        let monitor = MonitorFromRect(&rect, MONITOR_DEFAULTTONULL);
+        if monitor.is_invalid() {
+            return None;
+        }
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        GetMonitorInfoW(monitor, &mut info)
+            .as_bool()
+            .then_some(info.rcWork)
+    }
+}
+
 pub struct AppBar {
     hwnd: HWND,
     reserved: Option<RECT>,
@@ -86,11 +116,33 @@ impl AppBar {
             ..Default::default()
         };
         // SAFETY: `data` is a valid APPBARDATA with its size initialized.
-        let registered = unsafe { SHAppBarMessage(ABM_NEW, &mut data) } != 0;
+        let registered = tray_host::aside(|| unsafe { SHAppBarMessage(ABM_NEW, &mut data) } != 0);
         registered.then_some(Self {
             hwnd,
             reserved: None,
         })
+    }
+
+    /// Clears the cached reservation so the next `reserve` call re-negotiates
+    /// with the shell (e.g. after `ABN_POSCHANGED`, display change, or resume).
+    pub fn invalidate(&mut self) {
+        self.reserved = None;
+    }
+
+    /// Like `reserve`, but also checks that the monitor's live work area still
+    /// excludes the requested strip. If the shell dropped or reset the work
+    /// area, clears the cache and re-reserves without looping when intact.
+    pub fn ensure_reserved(&mut self, edge: Edge, screen: RECT, thickness: i32) {
+        if thickness > 0 {
+            let wanted = strip(edge, screen, thickness);
+            if self.reserved == Some(wanted)
+                && monitor_work_area(screen)
+                    .is_some_and(|work| !work_area_covers(edge, work, wanted))
+            {
+                self.reserved = None;
+            }
+        }
+        self.reserve(edge, screen, thickness);
     }
 
     /// Reserves a strip `thickness` pixels deep along `edge` of monitor
@@ -140,7 +192,7 @@ impl Drop for AppBar {
             ..Default::default()
         };
         // SAFETY: `data` has its size initialized and remains valid for the synchronous call.
-        unsafe { SHAppBarMessage(ABM_REMOVE, &mut data) };
+        tray_host::aside(|| unsafe { SHAppBarMessage(ABM_REMOVE, &mut data) });
     }
 }
 
@@ -181,5 +233,32 @@ mod tests {
         assert!(!granted(Edge::Left, pushed, wanted));
         assert_eq!(keep_thickness(Edge::Left, pushed, 90).right, 138);
         assert_eq!(keep_thickness(Edge::Right, wanted, 60).left, 30);
+    }
+
+    #[test]
+    fn work_area_covers_detects_dropped_secondary_monitor_strip() {
+        let secondary = RECT {
+            left: 1920,
+            top: 0,
+            right: 4480,
+            bottom: 1440,
+        };
+        let wanted_top = strip(Edge::Top, secondary, 28);
+        let missing_top = RECT {
+            left: 1920,
+            top: 0,
+            right: 4480,
+            bottom: 1373,
+        };
+        let intact_top = RECT {
+            top: 28,
+            ..missing_top
+        };
+        assert!(!work_area_covers(Edge::Top, missing_top, wanted_top));
+        assert!(work_area_covers(Edge::Top, intact_top, wanted_top));
+
+        let wanted_bottom = strip(Edge::Bottom, secondary, 67);
+        assert!(work_area_covers(Edge::Bottom, missing_top, wanted_bottom));
+        assert!(!work_area_covers(Edge::Bottom, secondary, wanted_bottom));
     }
 }

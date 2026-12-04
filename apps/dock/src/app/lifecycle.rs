@@ -700,6 +700,8 @@ impl App {
             self.drop_calendar();
             self.menubar = None;
             self.apply_menu_bar_setting();
+        } else if let Some(bar) = &mut self.menubar {
+            bar.re_reserve();
         }
         self.stage = None;
         self.refresh()

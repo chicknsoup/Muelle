@@ -22,7 +22,7 @@ mod keyboard;
 use muelle_config::{IslandStyle, Language, MenuBarIcon};
 use muelle_shell::{
     accessories::{Kind as AccessoryKind, Snapshot as AccessorySnapshot},
-    appbar::{AppBar, Edge},
+    appbar::{ABN_POSCHANGED, AppBar, Edge},
     launcher,
     status::{self, AudioWatch, Network, NetworkWatch, Privacy, TaskbarButtons, Volume},
     system::{self, Battery},
@@ -169,8 +169,10 @@ const PANEL_RADIUS: f32 = 18.0;
 const PANEL_SHADOW_MARGIN: f32 = 20.0;
 const WM_POWERBROADCAST: u32 = 0x0218;
 const WM_MOUSELEAVE: u32 = 0x02A3;
-/// AppBar notifications need a message id; the bar ignores them.
+/// AppBar notifications (e.g. `ABN_POSCHANGED` when Explorer recalculates work areas).
 const APPBAR_CALLBACK: u32 = WM_APP + 20;
+/// Deferred re-reservation posted from `APPBAR_CALLBACK` to avoid re-entrancy.
+const APPBAR_RE_RESERVE: u32 = WM_APP + 36;
 /// Posted by the network watch; audio uses its own coalesced notification.
 const STATUS_CHANGED: u32 = WM_APP + 21;
 /// Posted by the bar to itself to update from the message loop.
@@ -941,6 +943,7 @@ pub enum MirrorEvent {
     /// Time to look whether Windows' tray flyout is still open.
     TrayTick,
     VolumePopupTimeout,
+    AppBarPosChanged,
     Dismiss,
 }
 
@@ -995,6 +998,14 @@ unsafe extern "system" fn mirror_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
         WM_TIMER if w.0 == TRAY_TIMER => MirrorEvent::TrayTick,
         HIDE_ANIMATION_DONE => MirrorEvent::FinishHide(Some(w.0)),
         DISMISS_ISLAND => MirrorEvent::Dismiss,
+        APPBAR_CALLBACK if w.0 == ABN_POSCHANGED => {
+            // SAFETY: Posting to our own live window defers re-reservation to the message loop.
+            unsafe {
+                let _ = PostMessageW(Some(hwnd), APPBAR_RE_RESERVE, WPARAM(0), LPARAM(0));
+            }
+            return LRESULT(0);
+        }
+        APPBAR_RE_RESERVE => MirrorEvent::AppBarPosChanged,
         WM_CAPTURECHANGED => {
             // Avoid reentering the app borrow inside Set/ReleaseCapture.
             unsafe {
@@ -1106,16 +1117,23 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
         MEDIA_CHANGED => app::menu_bar_media_changed(),
         BLUETOOTH_CHANGED => app::menu_bar_bluetooth_changed(),
         AUDIO_CHANGED => {
-            if !AUDIO_TICK_PENDING.swap(true, Ordering::Relaxed) {
-                unsafe {
-                    let _ = PostMessageW(Some(hwnd), AUDIO_TICK, WPARAM(0), LPARAM(0));
-                }
+            if !AUDIO_TICK_PENDING.swap(true, Ordering::Relaxed)
+                && unsafe { PostMessageW(Some(hwnd), AUDIO_TICK, WPARAM(0), LPARAM(0)) }.is_err()
+            {
+                AUDIO_TICK_PENDING.store(false, Ordering::Relaxed);
             }
         }
         AUDIO_TICK => {
             AUDIO_TICK_PENDING.store(false, Ordering::Relaxed);
             app::menu_bar_audio_changed();
         }
+        APPBAR_CALLBACK if w.0 == ABN_POSCHANGED => {
+            // SAFETY: Posting to our own live window defers re-reservation to the message loop.
+            unsafe {
+                let _ = PostMessageW(Some(hwnd), APPBAR_RE_RESERVE, WPARAM(0), LPARAM(0));
+            }
+        }
+        APPBAR_RE_RESERVE => app::menu_bar_appbar_pos_changed(),
         WM_SETCURSOR => {
             // SAFETY: Keep the standard arrow throughout the bar and popups.
             if let Ok(arrow) = unsafe { LoadCursorW(None, IDC_ARROW) } {
@@ -1146,8 +1164,8 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             }
             if !TICK_PENDING.swap(true, Ordering::Relaxed) {
                 // SAFETY: Posting to our own live window.
-                unsafe {
-                    let _ = PostMessageW(Some(hwnd), TICK, WPARAM(0), LPARAM(0));
+                if unsafe { PostMessageW(Some(hwnd), TICK, WPARAM(0), LPARAM(0)) }.is_err() {
+                    TICK_PENDING.store(false, Ordering::Relaxed);
                 }
             }
         }
@@ -1781,6 +1799,7 @@ impl MenuBar {
         };
         // A copy draws once the primary bar gives it something to draw.
         if primary {
+            TICK_PENDING.store(false, Ordering::Relaxed);
             AUDIO_TICK_PENDING.store(false, Ordering::Relaxed);
             bar.update_status();
             bar.refresh(gfx)?;
@@ -2536,6 +2555,30 @@ impl MenuBar {
         (self.visible && self.reserves()).then_some(self.bounds)
     }
 
+    /// Re-verifies this bar's AppBar reservation against the monitor's live
+    /// work area and re-reserves if the shell dropped it (e.g. `ABN_POSCHANGED`).
+    pub fn ensure_reserved(&mut self) {
+        let bar_height = self.bounds.bottom - self.bounds.top;
+        if bar_height <= 0 {
+            return;
+        }
+        let strip = if self.reserves() { bar_height } else { 0 };
+        if self.appbar.is_none() {
+            self.appbar = AppBar::register(self.hwnd, APPBAR_CALLBACK);
+        }
+        if let Some(appbar) = &mut self.appbar {
+            appbar.ensure_reserved(Edge::Top, self.bounds, strip);
+        }
+    }
+
+    /// Re-verifies AppBar reservations for the primary bar and every mirror.
+    pub fn re_reserve(&mut self) {
+        self.ensure_reserved();
+        for mirror in &mut self.mirrors {
+            mirror.ensure_reserved();
+        }
+    }
+
     /// Positions the window and reserves (or frees) its strip of the screen.
     fn place(&mut self) -> Result<()> {
         self.sync_progress_watch();
@@ -2561,12 +2604,6 @@ impl MenuBar {
         } else if !self.auto_hide {
             self.reset_surface()?;
         }
-        // An auto-hiding or intelligent bar leaves the whole screen to the
-        // windows.
-        let strip = if self.reserves() { bar_height } else { 0 };
-        if let Some(appbar) = &mut self.appbar {
-            appbar.reserve(Edge::Top, bounds, strip);
-        }
         // Hidden, the bar keeps no window on screen, not even a thin strip:
         // a strip along the top edge took the clicks meant for the close
         // button of maximized windows and for browser tabs. The edge watcher
@@ -2576,6 +2613,9 @@ impl MenuBar {
         } else {
             SWP_HIDEWINDOW
         };
+        // Position the window on its target monitor BEFORE reserving its AppBar
+        // strip so newly created secondary-display mirrors are already on the
+        // right display when Explorer negotiates `ABM_QUERYPOS` / `ABM_SETPOS`.
         // SAFETY: Our own live window.
         unsafe {
             SetWindowPos(
@@ -2587,6 +2627,18 @@ impl MenuBar {
                 self.visual_height,
                 SWP_NOACTIVATE | show,
             )?;
+        }
+        // An auto-hiding or intelligent bar leaves the whole screen to the
+        // windows.
+        let strip = if self.reserves() { bar_height } else { 0 };
+        if self.appbar.is_none() {
+            self.appbar = AppBar::register(self.hwnd, APPBAR_CALLBACK);
+        }
+        if let Some(appbar) = &mut self.appbar {
+            appbar.reserve(Edge::Top, bounds, strip);
+        }
+        // SAFETY: Our own live window.
+        unsafe {
             if on_screen && (self.auto_hide || self.panel.is_some()) {
                 // TrackMouseEvent may report a leave immediately after showing
                 // a window. Check real geometry while revealed, including if
@@ -2699,10 +2751,10 @@ impl MenuBar {
         {
             monitor.audio_changed();
         }
+        self.schedule_next_clock_tick();
         if self.accessories_enabled && retry_due {
             self.restart_accessories(gfx)?;
         }
-        self.schedule_next_clock_tick();
         self.refresh(gfx)
     }
 
@@ -6051,6 +6103,10 @@ impl Drop for MenuBar {
         }
         // Give the reserved strip back before the window goes away.
         self.appbar = None;
+        if self.mirror.is_none() {
+            TICK_PENDING.store(false, Ordering::Relaxed);
+            AUDIO_TICK_PENDING.store(false, Ordering::Relaxed);
+        }
         // SAFETY: Our own window, destroyed once.
         unsafe {
             let _ = DestroyWindow(self.hwnd);

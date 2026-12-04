@@ -443,6 +443,7 @@ pub fn menu_bar_mirror_event(hwnd: HWND, event: crate::menubar::MirrorEvent) -> 
                 MirrorEvent::ProgressTick => bar.progress_tick(&gfx)?,
                 MirrorEvent::FoldDone => bar.finish_fold()?,
                 MirrorEvent::TrayTick => bar.follow_windows_tray(&gfx)?,
+                MirrorEvent::AppBarPosChanged => bar.ensure_reserved(),
                 MirrorEvent::Dismiss => bar.dismiss_island(&gfx)?,
             }
             Ok(())
@@ -759,6 +760,15 @@ pub fn menu_bar_tick() {
             bar.tick(&app.gfx)?;
         }
         app.take_bar_cue();
+        Ok(())
+    });
+}
+
+pub fn menu_bar_appbar_pos_changed() {
+    with_app("reserva de barra superior", |app| {
+        if let Some(bar) = &mut app.menubar {
+            bar.ensure_reserved();
+        }
         Ok(())
     });
 }
@@ -1761,6 +1771,9 @@ pub(super) unsafe extern "system" fn wndproc(
             with_app("desbloqueo", |app| {
                 app.taskbar_attempts = 0;
                 app.repair_taskbar_if_needed()?;
+                if let Some(bar) = &mut app.menubar {
+                    bar.re_reserve();
+                }
                 app.companion_locked(false);
                 app.weather_locked(false);
                 app.weather_resumed()?;
@@ -1809,6 +1822,9 @@ pub(super) unsafe extern "system" fn wndproc(
                     } else {
                         app.refresh()?;
                     }
+                    if let Some(bar) = &mut app.menubar {
+                        bar.re_reserve();
+                    }
                     app.update_fullscreen()?;
                     app.power_moment();
                     Ok(())
@@ -1836,6 +1852,9 @@ pub(super) unsafe extern "system" fn wndproc(
         WM_POWERBROADCAST if w.0 == PBT_APMRESUMEAUTOMATIC => {
             with_app("reanudar reserva de espacio", |app| {
                 app.taskbar_attempts = 0;
+                if let Some(bar) = &mut app.menubar {
+                    bar.re_reserve();
+                }
                 app.weather_suspended(false);
                 app.weather_resumed()?;
                 // Asleep was a pause; awake may be the first time today.
