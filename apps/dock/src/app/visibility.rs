@@ -310,6 +310,7 @@ impl App {
             self.slide = Spring::at(1.0, self.config.dock_auto_hide_speed.omega());
             self.fullscreen = false;
             super::events::set_keyboard_hook_fullscreen(false);
+            crate::title_bar_hook::set_fullscreen(false);
             // Windows moves the window at once but shows its new content a
             // few frames later: meanwhile the old dock, at the other
             // display's scale, flashed at the new place before sliding in.
@@ -496,6 +497,7 @@ impl App {
             let previous = self.fullscreen;
             self.fullscreen = fullscreen;
             super::events::set_keyboard_hook_fullscreen(fullscreen);
+            crate::title_bar_hook::set_fullscreen(fullscreen);
             if fullscreen {
                 self.stop_mascot();
                 self.close_preview();
@@ -510,6 +512,7 @@ impl App {
             if let Err(error) = self.place_windows() {
                 self.fullscreen = previous;
                 super::events::set_keyboard_hook_fullscreen(previous);
+                crate::title_bar_hook::set_fullscreen(previous);
                 return Err(error);
             }
         }

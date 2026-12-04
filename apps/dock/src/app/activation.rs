@@ -237,14 +237,67 @@ impl App {
         {
             return Ok(());
         }
-        // The window has already vanished (its system transition is off):
-        // the stand-in goes up before anything else, or the desktop shows.
-        self.show_stand_ins(&[hwnd]);
+        // If the title-bar hook already pre-captured this window (e.g. custom
+        // Electron/WinUI title bar), launch the genie immediately without
+        // waiting on a DWM stand-in + GDI screen copy.
+        if !self.try_start_prepared_flight(hwnd) {
+            // The window has already vanished (its system transition is off):
+            // the stand-in goes up before anything else, or the desktop shows.
+            self.show_stand_ins(&[hwnd]);
+        }
         self.minimized.push(hwnd);
         self.sync_thumbnails();
         self.refresh()?;
         self.aim_flights();
         Ok(())
+    }
+
+    /// Launches a genie flight directly from a pre-captured title-bar snapshot
+    /// when one is ready and the dock slot is already known.
+    fn try_start_prepared_flight(&mut self, hwnd: isize) -> bool {
+        if !self.config.genie || !animations_enabled() || !self.flights.is_empty() {
+            return false;
+        }
+        let Some((screen, visual, _)) = self.flight_target(hwnd) else {
+            return false;
+        };
+        let last_seen = self.last_rects.get(&hwnd).copied();
+        let Some((_, frame)) = tracker::rect_before_minimize(hwnd, last_seen) else {
+            return false;
+        };
+        let visible = RECT {
+            left: frame.left.max(screen.left),
+            top: frame.top.max(screen.top),
+            right: frame.right.min(screen.right),
+            bottom: frame.bottom.min(screen.bottom),
+        };
+        let Some(image) = crate::title_bar_hook::take_prepared(hwnd, visible) else {
+            return false;
+        };
+        let aspect = (frame.right - frame.left) as f32 / (frame.bottom - frame.top).max(1) as f32;
+        let Some(slot) = self.minimized_slot(hwnd, aspect) else {
+            return false;
+        };
+        let behind = (!self.config.show_minimized).then_some(visual);
+        if let Some(flight) = Flight::start_captured_image(
+            &self.gfx,
+            hwnd,
+            image,
+            frame,
+            slot,
+            FlightPlacement {
+                screen,
+                edge: self.position(),
+                behind,
+            },
+            self.config.genie_speed.seconds(),
+            false,
+        ) {
+            self.flights.push(flight);
+            self.last_frame = Instant::now();
+            return true;
+        }
+        false
     }
 
     /// Live thumbnails exist only for minimized windows shown in the dock:
@@ -299,6 +352,20 @@ impl App {
             self.win_d_hook = 0;
             self.win_d_batch.clear();
             self.win_d_restore_order.clear();
+        }
+    }
+
+    /// Installs or removes the dedicated `WH_MOUSE_LL` hook thread for
+    /// title-bar minimize clicks when Genie is enabled.
+    pub(super) fn sync_title_bar_hook(&mut self) {
+        let want = self.config.genie && animations_enabled();
+        crate::title_bar_hook::set_fullscreen(self.fullscreen);
+        if want {
+            if let Some(&prepare_msg) = super::PREPARE_MINIMIZE.get() {
+                crate::title_bar_hook::start(self.input.0 as isize, prepare_msg);
+            }
+        } else {
+            crate::title_bar_hook::stop();
         }
     }
 
@@ -544,7 +611,7 @@ impl App {
     /// restore. `false` if the genie does not apply and the caller must
     /// restore it directly.
     pub(super) fn start_restore_flight(&mut self, windows: &[isize]) -> bool {
-        if !self.config.genie || !animations_enabled() || !self.flights.is_empty() {
+        if !self.config.genie || !animations_enabled() {
             return false;
         }
         // Activation restores a window only when all of them are minimized,
@@ -552,6 +619,27 @@ impl App {
         let Some(&hwnd) = windows.first() else {
             return false;
         };
+        // If `hwnd` is already mid-flight:
+        // - Already restoring: let the restore genie finish instead of falling
+        //   through to an instant `SW_RESTORE`.
+        // - Currently minimizing: cancel the minimize flight and salvage its
+        //   snapshot so the restore genie can start immediately.
+        if let Some(pos) = self.flights.iter().position(|f| f.hwnd == hwnd) {
+            if self.flights[pos].is_restoring() {
+                return true;
+            }
+            let mut canceled = self.flights.remove(pos);
+            if let Some(snapshot) = canceled.take_snapshot_for_restore() {
+                self.snapshots.retain(|(owner, _)| *owner != hwnd);
+                if self.snapshots.len() >= super::MAX_SNAPSHOTS {
+                    self.snapshots.remove(0);
+                }
+                self.snapshots.push((hwnd, snapshot));
+            }
+        }
+        if !self.flights.is_empty() {
+            return false;
+        }
         // The tracker can lag behind a rapid restore/minimize. Never play an
         // old snapshot over a window that is already visible again.
         if !windows.iter().all(|window| unsafe {
@@ -623,12 +711,13 @@ impl App {
     /// Puts up the genie overlay *before* the real window hides so the desktop
     /// never flashes through and there is zero pixel shift from a DWM stand-in.
     pub(super) fn prepare_minimize(&mut self, windows: &[isize]) {
-        if self.fullscreen
-            || !self.config.genie
-            || !animations_enabled()
-            || !self.flights.is_empty()
-            || windows.is_empty()
-        {
+        if self.fullscreen || !self.config.genie || !animations_enabled() || windows.is_empty() {
+            return;
+        }
+        // A landed restore flight (`Settling`) is only fading its overlay out;
+        // drop it so a rapid re-minimize still plays the genie.
+        self.flights.retain(|flight| !flight.is_settling());
+        if !self.flights.is_empty() {
             return;
         }
         for &hwnd in windows {
@@ -648,18 +737,31 @@ impl App {
             let Some(slot) = self.minimized_slot(hwnd, aspect) else {
                 continue;
             };
-            if let Some(flight) = Flight::start_captured(
-                &self.gfx,
-                hwnd,
-                frame,
-                slot,
-                FlightPlacement {
-                    screen,
-                    edge: self.position(),
-                    behind,
-                },
-                self.config.genie_speed.seconds(),
-            ) {
+            let visible = RECT {
+                left: frame.left.max(screen.left),
+                top: frame.top.max(screen.top),
+                right: frame.right.min(screen.right),
+                bottom: frame.bottom.min(screen.bottom),
+            };
+            let raw = crate::title_bar_hook::take_prepared(hwnd, visible)
+                .or_else(|| muelle_shell::screen::capture_window(hwnd, visible))
+                .or_else(|| muelle_shell::screen::capture(visible));
+            if let Some(image) = raw
+                && let Some(flight) = Flight::start_captured_image(
+                    &self.gfx,
+                    hwnd,
+                    image,
+                    frame,
+                    slot,
+                    FlightPlacement {
+                        screen,
+                        edge: self.position(),
+                        behind,
+                    },
+                    self.config.genie_speed.seconds(),
+                    true,
+                )
+            {
                 self.flights.push(flight);
                 self.last_frame = Instant::now();
                 let _ = self.render();

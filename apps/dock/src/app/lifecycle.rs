@@ -372,6 +372,7 @@ pub fn run() -> Result<()> {
             Err(error) => eprintln!("muelle: widgets: {error:#}"),
         }
         app.sync_win_d_hook();
+        app.sync_title_bar_hook();
 
         // The shell notifies this window when a window is created, closed,
         // activated, or requests attention.

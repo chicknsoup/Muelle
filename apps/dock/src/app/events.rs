@@ -1891,6 +1891,7 @@ pub(super) unsafe extern "system" fn wndproc(
         WM_INITMENUPOPUP if folder_menu::init_popup(HMENU(w.0 as *mut _)) => {}
         WM_DESTROY => {
             stop_keyboard_hook_thread();
+            crate::title_bar_hook::stop();
             unsafe { PostQuitMessage(0) };
         }
         _ if SHELL_HOOK.get() == Some(&msg) => match w.0 {

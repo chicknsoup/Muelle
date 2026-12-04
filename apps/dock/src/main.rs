@@ -41,6 +41,7 @@ mod shell_work;
 mod start_menu;
 mod strings;
 mod thumbnails;
+mod title_bar_hook;
 mod tray_menu;
 mod usage;
 mod weather;

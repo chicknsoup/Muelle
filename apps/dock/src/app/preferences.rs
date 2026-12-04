@@ -240,6 +240,7 @@ impl App {
         self.update_menu_bar_app()?;
         self.calm_windows();
         self.sync_win_d_hook();
+        self.sync_title_bar_hook();
         self.refresh()?;
         if hiding_changed {
             // refresh has recomputed overlap for the new policy and geometry.

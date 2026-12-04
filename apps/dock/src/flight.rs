@@ -1002,27 +1002,6 @@ impl Flight {
         })
     }
 
-    /// Starts a minimize flight *before* the real window hides (called from Dock
-    /// click or pre-minimize hook). Captures the live window directly from the
-    /// screen, presents the exact strips at `t = 0` over the live window (zero
-    /// pixel shift, no DWM thumbnail stand-in), flushes DWM, and launches the
-    /// genie flight immediately.
-    pub fn start_captured(
-        gfx: &Gfx,
-        hwnd: isize,
-        frame: RECT,
-        slot: RECT,
-        placement: Placement,
-        seconds: f32,
-    ) -> Option<Self> {
-        let visible = intersect(frame, placement.screen);
-        if is_empty(visible) {
-            return None;
-        }
-        let raw = screen::capture(visible)?;
-        Self::start_captured_image(gfx, hwnd, raw, frame, slot, placement, seconds, true)
-    }
-
     /// Starts a minimize flight from a pre-captured `IconImage` (allowing
     /// occluded/partially-visible windows captured via `PrintWindow` to fly in
     /// parallel during `Win+D`).
@@ -1541,6 +1520,18 @@ impl Flight {
     /// another app wins the foreground, the overlay and request are stale.
     pub fn is_current(&self, foreground: isize) -> bool {
         activation_is_current(self.restoring, self.foreground, self.hwnd, foreground)
+    }
+
+    /// `true` while this flight is flying a window out of the dock.
+    #[must_use]
+    pub fn is_restoring(&self) -> bool {
+        self.restoring
+    }
+
+    /// `true` once a restore flight has landed and is only fading out its overlay.
+    #[must_use]
+    pub fn is_settling(&self) -> bool {
+        matches!(self.phase, Phase::Settling { .. })
     }
 
     /// Width of the flying window divided by its height, on screen.
