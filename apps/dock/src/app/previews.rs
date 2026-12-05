@@ -61,6 +61,7 @@ impl App {
             || self.drag_over
             || self.fullscreen
             || self.switching
+            || !self.flights.is_empty()
             || self.group_view.is_some()
         {
             return None;

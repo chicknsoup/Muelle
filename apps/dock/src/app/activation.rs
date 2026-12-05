@@ -341,9 +341,15 @@ impl App {
     /// `config.win_d_genie` and `config.start_menu`.
     pub(super) fn sync_win_d_hook(&mut self) {
         let want_win_d = self.config.genie && self.config.win_d_genie;
+        let want_genie_keys = self.config.genie && animations_enabled();
         let want_start_menu = self.config.start_menu;
-        super::events::set_keyboard_hook_flags(want_win_d, want_start_menu, self.fullscreen);
-        let want = want_win_d || want_start_menu;
+        super::events::set_keyboard_hook_flags(
+            want_win_d,
+            want_genie_keys,
+            want_start_menu,
+            self.fullscreen,
+        );
+        let want = want_win_d || want_genie_keys || want_start_menu;
         if want && self.win_d_hook == 0 {
             super::events::start_keyboard_hook_thread();
             self.win_d_hook = 1;
@@ -744,8 +750,8 @@ impl App {
                 bottom: frame.bottom.min(screen.bottom),
             };
             let raw = crate::title_bar_hook::take_prepared(hwnd, visible)
-                .or_else(|| muelle_shell::screen::capture_window(hwnd, visible))
-                .or_else(|| muelle_shell::screen::capture(visible));
+                .or_else(|| muelle_shell::screen::capture(visible))
+                .or_else(|| muelle_shell::screen::capture_window(hwnd, visible));
             if let Some(image) = raw
                 && let Some(flight) = Flight::start_captured_image(
                     &self.gfx,

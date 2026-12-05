@@ -37,28 +37,66 @@ pub struct Genie {
 }
 
 /// The edges finish bending at this fraction of the animation.
-const BEND_END: f32 = 0.5;
+const BEND_END: f32 = 0.58;
 /// The image starts sliding at this fraction.
 const SLIDE_START: f32 = 0.15;
+/// Suction curve (slow start, smooth tail into the slot).
+const POUR: (f32, f32, f32, f32) = (0.32, 0.0, 0.15, 1.0);
+/// Restore time easing (fast launch out of the dock, soft landing).
+const RESTORE_EASE: (f32, f32, f32, f32) = (0.16, 1.0, 0.3, 1.0);
 
-fn smoothstep(x: f32) -> f32 {
+/// Quintic smootherstep ($C^2$ continuous, zero velocity and acceleration at ends).
+fn smootherstep(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
-    x * x * (3.0 - 2.0 * x)
+    x * x * x * (x * (6.0 * x - 15.0) + 10.0)
+}
+
+/// Evaluates CSS `cubic-bezier(x1, y1, x2, y2)` at `x` in `0..=1` by bisection.
+fn bezier((x1, y1, x2, y2): (f32, f32, f32, f32), x: f32) -> f32 {
+    if x <= 0.0 || x >= 1.0 {
+        return x.clamp(0.0, 1.0);
+    }
+    let at = |t: f32, a: f32, b: f32| {
+        let u = 1.0 - t;
+        3.0 * u * u * t * a + 3.0 * u * t * t * b + t * t * t
+    };
+    let (mut lo, mut hi) = (0.0f32, 1.0f32);
+    for _ in 0..24 {
+        let mid = 0.5 * (lo + hi);
+        if at(mid, x1, x2) < x {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    at(0.5 * (lo + hi), y1, y2)
 }
 
 impl Genie {
     /// How far the side edges have bent toward the slot at time `t` (0..=1).
     #[must_use]
     pub fn bend(t: f32) -> f32 {
-        smoothstep(t / BEND_END)
+        smootherstep(t / BEND_END)
     }
 
     /// How far the image has slid into the slot at time `t` (0..=1).
     #[must_use]
     pub fn slide(t: f32) -> f32 {
         let x = ((t - SLIDE_START) / (1.0 - SLIDE_START)).clamp(0.0, 1.0);
-        // Accelerating, like something being pulled in.
-        x * x
+        bezier(POUR, x)
+    }
+
+    /// Eased progress for restoring out of the dock (fast launch, soft landing).
+    #[must_use]
+    pub fn restore_ease(t: f32) -> f32 {
+        bezier(RESTORE_EASE, t.clamp(0.0, 1.0))
+    }
+
+    /// Overlay opacity at minimize progress `t` (0 = full window, 1 = inside slot):
+    /// fades smoothly over the final 24% for a seamless hand-off to the dock icon.
+    #[must_use]
+    pub fn opacity(t: f32) -> f32 {
+        1.0 - smootherstep((t - 0.76) / 0.24)
     }
 
     /// Left and right edges of the image at screen height `y`.
@@ -200,5 +238,20 @@ mod tests {
     fn strips_should_cover_the_whole_source() {
         let strips = frame(0.3);
         assert!(strips[0].source_top == 0.0 && strips[49].source_bottom == 1.0);
+    }
+
+    #[test]
+    fn opacity_stays_opaque_then_fades_at_tail() {
+        assert_eq!(Genie::opacity(0.0), 1.0);
+        assert_eq!(Genie::opacity(0.75), 1.0);
+        assert!(Genie::opacity(0.88) > 0.0 && Genie::opacity(0.88) < 1.0);
+        assert_eq!(Genie::opacity(1.0), 0.0);
+    }
+
+    #[test]
+    fn restore_ease_starts_fast_and_lands_exact() {
+        assert_eq!(Genie::restore_ease(0.0), 0.0);
+        assert!(Genie::restore_ease(0.5) > 0.7);
+        assert_eq!(Genie::restore_ease(1.0), 1.0);
     }
 }

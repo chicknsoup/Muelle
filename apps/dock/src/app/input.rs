@@ -243,7 +243,21 @@ impl App {
             return Ok(());
         };
         let draggable = self.is_draggable(entry);
+        let pre_capture_id = (entry.role == Role::App
+            && self.config.genie
+            && muelle_shell::system::animations_enabled())
+        .then(|| entry.id.clone())
+        .flatten();
         self.press = entry.id.clone().map(|id| Press { id, at, draggable });
+        if let Some(id) = pre_capture_id {
+            let fg = tracker::foreground_window();
+            if self.windows_of(&id).contains(&fg)
+                && group_is_foreground(&[fg], fg)
+                && let Some(frame) = tracker::visible_rect(fg)
+            {
+                crate::title_bar_hook::prepare_snapshot(fg, frame);
+            }
+        }
         if self.press.is_some() {
             // Capture is best effort: this non-activating window also polls
             // until release, including when the pointer leaves the dock.

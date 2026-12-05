@@ -23,10 +23,11 @@ use windows::{
             WindowsAndMessaging::{
                 ASFW_ANY, AllowSetForegroundWindow, FindWindowW, GWL_EXSTYLE, GetForegroundWindow,
                 GetShellWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic,
-                IsWindow, IsWindowVisible, PostMessageW, SMTO_ABORTIFHUNG, SW_MINIMIZE, SW_RESTORE,
-                SW_SHOWNORMAL, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
-                SWP_NOSIZE, SWP_NOZORDER, SendMessageTimeoutW, SetForegroundWindow, SetWindowPos,
-                ShowWindowAsync, SwitchToThisWindow, WM_CLOSE, WM_NULL, WS_EX_TOPMOST,
+                IsWindow, IsWindowVisible, PostMessageW, SC_MINIMIZE, SMTO_ABORTIFHUNG, SW_MINIMIZE,
+                SW_RESTORE, SW_SHOWNORMAL, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE,
+                SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SendMessageTimeoutW,
+                SetForegroundWindow, SetWindowPos, ShowWindowAsync, SwitchToThisWindow, WM_CLOSE,
+                WM_NULL, WM_SYSCOMMAND, WS_EX_TOPMOST,
             },
         },
     },
@@ -611,8 +612,16 @@ pub fn minimize(windows: &[isize]) {
             if IsWindowVisible(hwnd).as_bool()
                 && !IsIconic(hwnd).as_bool()
                 && !crate::tracker::is_cloaked(hwnd)
+                && !ShowWindowAsync(hwnd, SW_MINIMIZE).as_bool()
             {
-                let _ = ShowWindowAsync(hwnd, SW_MINIMIZE);
+                // Elevated windows (e.g. Task Manager) refuse `ShowWindowAsync`
+                // under UIPI, but `WM_SYSCOMMAND(SC_MINIMIZE)` still goes through.
+                let _ = PostMessageW(
+                    Some(hwnd),
+                    WM_SYSCOMMAND,
+                    WPARAM(SC_MINIMIZE as usize),
+                    LPARAM(0),
+                );
             }
         }
     }

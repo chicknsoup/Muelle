@@ -135,7 +135,7 @@ pub fn stop() {
 }
 
 /// Consumes a fresh pre-captured snapshot for `hwnd` if its dimensions match
-/// `expected` within 10%. Waits briefly if the capture worker is still running.
+/// `expected` pixel-for-pixel. Waits briefly if the capture worker is still running.
 pub fn take_prepared(hwnd: isize, expected: RECT) -> Option<IconImage> {
     let cell = {
         let mut guard = PREPARED.lock().ok()?;
@@ -153,10 +153,9 @@ pub fn take_prepared(hwnd: isize, expected: RECT) -> Option<IconImage> {
         std::thread::sleep(Duration::from_millis(1));
     }
     let image = cell.get()?.as_ref()?;
-    let exp_w = (expected.right - expected.left).max(1) as f32;
-    let exp_h = (expected.bottom - expected.top).max(1) as f32;
-    let close = |actual: u32, target: f32| (actual as f32 - target).abs() <= 0.1 * target;
-    if close(image.width, exp_w) && close(image.height, exp_h) {
+    let exp_w = (expected.right - expected.left).max(0) as u32;
+    let exp_h = (expected.bottom - expected.top).max(0) as u32;
+    if image.width == exp_w && image.height == exp_h {
         Some(IconImage {
             width: image.width,
             height: image.height,
@@ -169,7 +168,8 @@ pub fn take_prepared(hwnd: isize, expected: RECT) -> Option<IconImage> {
 
 /// Starts capturing `hwnd` on a background thread on mouse-down so the image is
 /// ready by the time the user releases the mouse button.
-fn prepare_snapshot(hwnd: isize, frame: RECT) {
+pub fn prepare_snapshot(hwnd: isize, frame: RECT) {
+    let rect = muelle_shell::tracker::rect_before_minimize(hwnd, None).map_or(frame, |(_, f)| f);
     let cell = Arc::new(OnceLock::new());
     if let Ok(mut guard) = PREPARED.lock() {
         *guard = Some(Prepared {
@@ -181,7 +181,9 @@ fn prepare_snapshot(hwnd: isize, frame: RECT) {
     let _ = std::thread::Builder::new()
         .name("soupdock-precap".into())
         .spawn(move || {
-            let shot = screen::capture_window(hwnd, frame).or_else(|| screen::capture(frame));
+            // Prefer `BitBlt` of the DWM-composed desktop so Windows 11 rounded
+            // corners, Mica/Acrylic, and exact pixel bounds match 1:1.
+            let shot = screen::capture(rect).or_else(|| screen::capture_window(hwnd, rect));
             let _ = cell.set(shot);
         });
 }

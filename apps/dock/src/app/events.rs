@@ -14,21 +14,21 @@ use windows::Win32::{
         Accessibility::HWINEVENTHOOK,
         Input::KeyboardAndMouse::{
             GetAsyncKeyState, GetCapture, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_CONTROL, VK_D,
-            VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL, VK_RMENU, VK_RSHIFT,
-            VK_RWIN, VK_SHIFT, keybd_event,
+            VK_DOWN, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_M, VK_MENU, VK_RCONTROL,
+            VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, keybd_event,
         },
         WindowsAndMessaging::{
             CallNextHookEx, DefWindowProcW, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_LOCATIONCHANGE,
             EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
-            EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND, GetMessageW, HMENU,
-            KBDLLHOOKSTRUCT, KillTimer, MA_ACTIVATE, MA_NOACTIVATE, MSG, OBJID_WINDOW,
-            PostMessageW, PostQuitMessage, PostThreadMessageW, SPI_SETDESKWALLPAPER, SetTimer,
-            SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_CAPTURECHANGED, WM_DESTROY,
-            WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DWMCOLORIZATIONCOLORCHANGED, WM_HOTKEY,
-            WM_INITMENUPOPUP, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
-            WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_QUIT, WM_RBUTTONUP, WM_SETTINGCHANGE,
-            WM_SYSKEYDOWN, WM_SYSKEYUP, WM_THEMECHANGED, WM_TIMER, WM_WTSSESSION_CHANGE,
-            WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+            EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND, GetMessageW, HMENU, IsIconic,
+            IsWindowVisible, IsZoomed, KBDLLHOOKSTRUCT, KillTimer, MA_ACTIVATE, MA_NOACTIVATE, MSG,
+            OBJID_WINDOW, PostMessageW, PostQuitMessage, PostThreadMessageW, SMTO_ABORTIFHUNG,
+            SMTO_NORMAL, SPI_SETDESKWALLPAPER, SendMessageTimeoutW, SetTimer, SetWindowsHookExW,
+            UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_CAPTURECHANGED, WM_DESTROY, WM_DISPLAYCHANGE,
+            WM_DPICHANGED, WM_DWMCOLORIZATIONCOLORCHANGED, WM_HOTKEY, WM_INITMENUPOPUP, WM_KEYDOWN,
+            WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE,
+            WM_MOUSEMOVE, WM_QUIT, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_SYSKEYDOWN, WM_SYSKEYUP,
+            WM_THEMECHANGED, WM_TIMER, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
         },
     },
 };
@@ -844,14 +844,21 @@ const VK_MASK: u8 = 0xE8;
 const LLKHF_INJECTED: u32 = 0x10;
 
 static HOOK_WIN_D: AtomicBool = AtomicBool::new(false);
+static HOOK_GENIE_KEYS: AtomicBool = AtomicBool::new(false);
 static HOOK_START_MENU: AtomicBool = AtomicBool::new(false);
 static HOOK_FULLSCREEN: AtomicBool = AtomicBool::new(false);
 static HOOK_THREAD_ID: AtomicU32 = AtomicU32::new(0);
 static HOOK_THREAD_HANDLE: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
 static WIN_KEY_STATE: Mutex<WinKeyState> = Mutex::new(WinKeyState::new());
 
-pub(super) fn set_keyboard_hook_flags(win_d: bool, start_menu: bool, fullscreen: bool) {
+pub(super) fn set_keyboard_hook_flags(
+    win_d: bool,
+    genie_keys: bool,
+    start_menu: bool,
+    fullscreen: bool,
+) {
     HOOK_WIN_D.store(win_d, Ordering::Relaxed);
+    HOOK_GENIE_KEYS.store(genie_keys, Ordering::Relaxed);
     HOOK_START_MENU.store(start_menu, Ordering::Relaxed);
     HOOK_FULLSCREEN.store(fullscreen, Ordering::Relaxed);
 }
@@ -917,6 +924,7 @@ enum WinKeyAction {
     MaskAndPass,
     MaskAndToggleStart,
     TriggerWinD,
+    PrepareMinimizeAndPass { skip_if_zoomed: bool },
     UnholdWinAndPass(u8),
 }
 
@@ -1081,6 +1089,18 @@ impl WinKeyState {
             if want_win_d && vk == u32::from(VK_D.0) && !other_mod && !self.held {
                 self.swallowed_combo = true;
                 return WinKeyAction::TriggerWinD;
+            }
+            if !other_mod && !self.held && !fullscreen {
+                if vk == u32::from(VK_DOWN.0) {
+                    return WinKeyAction::PrepareMinimizeAndPass {
+                        skip_if_zoomed: true,
+                    };
+                }
+                if vk == u32::from(VK_M.0) {
+                    return WinKeyAction::PrepareMinimizeAndPass {
+                        skip_if_zoomed: false,
+                    };
+                }
             }
             if self.held {
                 self.held = false;
@@ -1520,6 +1540,38 @@ pub(super) unsafe extern "system" fn low_level_keyboard_proc(
                             PostMessageW(Some(main_window()), WIN_D_PRESSED, WPARAM(0), LPARAM(0));
                     }
                     return LRESULT(1);
+                }
+                WinKeyAction::PrepareMinimizeAndPass { skip_if_zoomed } => {
+                    if HOOK_GENIE_KEYS.load(Ordering::Relaxed)
+                        && !HOOK_FULLSCREEN.load(Ordering::Relaxed)
+                        && let Some(&prepare_msg) = PREPARE_MINIMIZE.get()
+                    {
+                        let fg = tracker::foreground_window();
+                        if fg != 0 {
+                            let hwnd = HWND(fg as *mut _);
+                            // SAFETY: Read-only window state query + bounded sync notify to our dock.
+                            let should_prepare = unsafe {
+                                IsWindowVisible(hwnd).as_bool()
+                                    && !IsIconic(hwnd).as_bool()
+                                    && (!skip_if_zoomed || !IsZoomed(hwnd).as_bool())
+                            };
+                            if should_prepare {
+                                let mut result = 0usize;
+                                // SAFETY: Bounded synchronous notification to our own dock window.
+                                unsafe {
+                                    let _ = SendMessageTimeoutW(
+                                        main_window(),
+                                        prepare_msg,
+                                        WPARAM(fg as usize),
+                                        LPARAM(0),
+                                        SMTO_ABORTIFHUNG | SMTO_NORMAL,
+                                        120,
+                                        Some(&mut result),
+                                    );
+                                }
+                            }
+                        }
+                    }
                 }
                 WinKeyAction::UnholdWinAndPass(vk) => {
                     // SAFETY: Re-emit the held Win key so a Win+<key> shortcut in fullscreen works.
@@ -2127,6 +2179,30 @@ mod backdrop_tests {
         assert_eq!(
             st.handle(vk_e, false, true, true, true, true, false, no_mods, true),
             WinKeyAction::Pass
+        );
+        assert_eq!(
+            st.handle(lwin, false, true, false, true, true, false, no_mods, false),
+            WinKeyAction::Pass
+        );
+
+        // Win+Down and Win+M -> pre-minimize and pass through without swallowing
+        let vk_down = u32::from(VK_DOWN.0);
+        let vk_m = u32::from(VK_M.0);
+        assert_eq!(
+            st.handle(lwin, true, false, false, true, true, false, no_mods, true),
+            WinKeyAction::Pass
+        );
+        assert_eq!(
+            st.handle(vk_down, true, false, false, true, true, false, no_mods, true),
+            WinKeyAction::PrepareMinimizeAndPass {
+                skip_if_zoomed: true
+            }
+        );
+        assert_eq!(
+            st.handle(vk_m, true, false, false, true, true, false, no_mods, true),
+            WinKeyAction::PrepareMinimizeAndPass {
+                skip_if_zoomed: false
+            }
         );
         assert_eq!(
             st.handle(lwin, false, true, false, true, true, false, no_mods, false),

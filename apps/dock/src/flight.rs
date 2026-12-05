@@ -634,10 +634,11 @@ fn bind(
     Ok(drive)
 }
 
-/// Starts the flight bound by [`bind`]: the compositor animates `bend` and
-/// `shift` for `seconds` at the display's refresh rate.
+/// Starts the flight bound by [`bind`]: the compositor animates `bend`,
+/// `shift` and `root`'s opacity for `seconds` at the display's refresh rate.
 fn launch(
     gfx: &Gfx,
+    root: &ContainerVisual,
     genie: &Genie,
     drive: &CompositionPropertySet,
     reverse: bool,
@@ -645,7 +646,13 @@ fn launch(
 ) -> Result<()> {
     let compositor = &gfx.compositor;
     let travel = (genie.slot.bottom - genie.window.top).max(0.0);
-    let at = |progress: f32| if reverse { 1.0 - progress } else { progress };
+    let at = |progress: f32| {
+        if reverse {
+            1.0 - Genie::restore_ease(progress)
+        } else {
+            progress
+        }
+    };
     let linear = compositor.CreateLinearEasingFunction()?;
     let duration = TimeSpan {
         Duration: (seconds * 1e7) as i64,
@@ -666,6 +673,14 @@ fn launch(
     };
     animate(h!("bend"), Genie::bend, 1.0)?;
     animate(h!("shift"), Genie::slide, travel)?;
+
+    let opacity = compositor.CreateScalarKeyFrameAnimation()?;
+    opacity.SetDuration(duration)?;
+    for step in 0..=KEYFRAMES {
+        let progress = step as f32 / KEYFRAMES as f32;
+        opacity.InsertKeyFrameWithEasingFunction(progress, Genie::opacity(at(progress)), &linear)?;
+    }
+    root.StartAnimation(h!("Opacity"), &opacity)?;
     Ok(())
 }
 
@@ -1062,7 +1077,7 @@ impl Flight {
                 let _ = DwmFlush();
             }
         }
-        if launch(gfx, &genie, &drive, false, seconds).is_err() {
+        if launch(gfx, &root, &genie, &drive, false, seconds).is_err() {
             // SAFETY: Our own window, destroyed once.
             unsafe {
                 let _ = DestroyWindow(overlay);
@@ -1130,7 +1145,7 @@ impl Flight {
             .and_then(|()| clip_at_slot(gfx, &root, &genie, turn))
             .and_then(|()| cut(gfx, &root, &image, height))
             .and_then(|pieces| bind(gfx, &genie, &pieces, size, true))
-            .and_then(|drive| launch(gfx, &genie, &drive, true, seconds).map(|()| drive));
+            .and_then(|drive| launch(gfx, &root, &genie, &drive, true, seconds).map(|()| drive));
         let Ok(drive) = drive else {
             // SAFETY: Our own window, destroyed once.
             unsafe {
@@ -1378,6 +1393,7 @@ impl Flight {
                 if !self.restoring {
                     return false;
                 }
+                let _ = self.root.SetClip(None);
                 self.phase = Phase::Settling {
                     started: now,
                     unminimized_at: None,
@@ -1580,7 +1596,7 @@ impl Flight {
         let pieces = cut(gfx, &self.root, &image, image.height)?;
         let size = (image.width as f32, image.height as f32);
         let drive = bind(gfx, &self.genie, &pieces, size, false)?;
-        launch(gfx, &self.genie, &drive, false, self.seconds)?;
+        launch(gfx, &self.root, &self.genie, &drive, false, self.seconds)?;
         self.captured = Some((image, window));
         Ok(drive)
     }
