@@ -40,6 +40,8 @@ pub struct Genie {
 const BEND_END: f32 = 0.58;
 /// The image starts sliding at this fraction.
 const SLIDE_START: f32 = 0.15;
+/// Neck pinch curve (ease-out, pairs with `RESTORE_EASE` on restore).
+const PINCH: (f32, f32, f32, f32) = (0.22, 1.0, 0.36, 1.0);
 /// Suction curve (slow start, smooth tail into the slot).
 const POUR: (f32, f32, f32, f32) = (0.32, 0.0, 0.15, 1.0);
 /// Restore time easing (fast launch out of the dock, soft landing).
@@ -76,7 +78,7 @@ impl Genie {
     /// How far the side edges have bent toward the slot at time `t` (0..=1).
     #[must_use]
     pub fn bend(t: f32) -> f32 {
-        smootherstep(t / BEND_END)
+        bezier(PINCH, (t / BEND_END).clamp(0.0, 1.0))
     }
 
     /// How far the image has slid into the slot at time `t` (0..=1).

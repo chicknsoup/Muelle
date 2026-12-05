@@ -70,8 +70,8 @@ use muelle_shell::{icons::IconImage, screen, tracker};
 use windows::{
     Foundation::TimeSpan,
     UI::Composition::{
-        CompositionPropertySet, CompositionStretch, ContainerVisual, Desktop::DesktopWindowTarget,
-        SpriteVisual,
+        CompositionDrawingSurface, CompositionPropertySet, CompositionStretch, ContainerVisual,
+        Desktop::DesktopWindowTarget, SpriteVisual,
     },
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, RECT, SIZE, WPARAM},
@@ -114,19 +114,15 @@ const HANDOVER_FRAMES: u32 = 2;
 const HANDOVER_MIN_DURATION: Duration = Duration::from_millis(35);
 /// The dock's own thumbnail fades in over the last part of the animation.
 const LANDING_START: f32 = 0.8;
-/// Extra margin after the CPU clock reaches `seconds` on a restore flight so
-/// the asynchronous DirectComposition keyframe animation has definitely
-/// reached its flat final frame before `SW_RESTORE` reveals the real window.
-const RESTORE_GPU_LAG: Duration = Duration::from_millis(50);
 /// How long the last frame of a restore stays opaque after the real window is
-/// no longer iconic, so WinUI 3 / Mica apps finish their wake-up repaint.
-const SETTLE: Duration = Duration::from_millis(160);
+/// no longer iconic, so the app finishes its wake-up repaint.
+const SETTLE: Duration = Duration::from_millis(100);
 /// Windows 11 File Explorer (`CabinetWClass`) hosts a WinUI 3 XAML Islands
 /// command bar/toolbar that takes longer to re-layout after `SW_RESTORE`.
 const SETTLE_EXPLORER: Duration = Duration::from_millis(280);
 /// Brief cross-fade out of the restore overlay so any subtle active/Mica tint
 /// difference blends smoothly instead of snapping.
-const RESTORE_FADE: Duration = Duration::from_millis(80);
+const RESTORE_FADE: Duration = Duration::from_millis(120);
 /// Orbital window-switch animation: 200 ms split arc + Z-order swap + 200 ms return arc (400 ms total).
 const SWITCH_HALF: Duration = Duration::from_millis(200);
 /// Short tail fade after the target window lands at 1:1.
@@ -135,7 +131,7 @@ const SWITCH_FADE: Duration = Duration::from_millis(50);
 const SETTLE_MAX: Duration = Duration::from_millis(550);
 /// Abandon a stalled screen copy instead of keeping its overlay and frame loop alive.
 const CAPTURE_TIMEOUT: Duration = Duration::from_millis(750);
-const FLIGHT_TIMEOUT: Duration = Duration::from_secs(2);
+const FLIGHT_TIMEOUT: Duration = Duration::from_secs(3);
 static CAPTURE_BUSY: AtomicBool = AtomicBool::new(false);
 
 /// The display, direction and stacking chosen before an animation is visible.
@@ -411,6 +407,9 @@ pub struct Flight {
     restore_pending: bool,
     /// Reduced restore pixels prepared on the capture worker.
     captured: Option<(IconImage, RECT)>,
+    /// Shared GPU surface kept for restore flights so `Settling` can swap the
+    /// overlapping strips for a single flat sprite before fading out.
+    settle_surface: Option<CompositionDrawingSurface>,
 }
 
 unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -525,13 +524,14 @@ fn create_overlay(gfx: &Gfx, screen: RECT) -> Option<(HWND, DesktopWindowTarget,
     }
 }
 
-/// Cuts `image` into the strips of a window `window_height` screen pixels tall.
+/// Cuts `image` into the strips of a window `window_height` screen pixels tall,
+/// returning both the strips and the shared GPU drawing surface.
 fn cut(
     gfx: &Gfx,
     root: &ContainerVisual,
     image: &IconImage,
     window_height: u32,
-) -> Result<Vec<Piece>> {
+) -> Result<(Vec<Piece>, CompositionDrawingSurface)> {
     let surface = gfx.image_surface(image)?;
     let count = (window_height / STRIP_ROWS).clamp(1, MAX_STRIPS);
     // A full-size image is cut on whole rows, so the first frame matches the
@@ -544,7 +544,7 @@ fn cut(
     };
     let compositor = &gfx.compositor;
     let children = root.Children()?;
-    (0..count)
+    let pieces = (0..count)
         .map(|index| {
             let (top, rows) = (row(index), row(index + 1) - row(index));
             let brush = compositor.CreateSurfaceBrushWithSurface(&surface)?;
@@ -565,7 +565,31 @@ fn cut(
             children.InsertAtTop(&visual)?;
             Ok(Piece { visual, top, rows })
         })
-        .collect()
+        .collect::<Result<Vec<_>>>()?;
+    Ok((pieces, surface))
+}
+
+/// Replaces the overlapping flight strips with a single flat 1:1 sprite so
+/// `fade_out` during `Settling` never alpha-blends overlapping strip seams.
+fn flatten_for_settle(
+    gfx: &Gfx,
+    root: &ContainerVisual,
+    surface: &CompositionDrawingSurface,
+    window: Edges,
+) -> Result<()> {
+    let brush = gfx.compositor.CreateSurfaceBrushWithSurface(surface)?;
+    brush.SetStretch(CompositionStretch::Fill)?;
+    let visual = gfx.compositor.CreateSpriteVisual()?;
+    visual.SetOffset(Vector3::new(window.left, window.top, 0.0))?;
+    visual.SetSize(Vector2::new(
+        (window.right - window.left).max(1.0),
+        (window.bottom - window.top).max(1.0),
+    ))?;
+    visual.SetBrush(&brush)?;
+    let children = root.Children()?;
+    children.RemoveAll()?;
+    children.InsertAtTop(&visual)?;
+    Ok(())
 }
 
 /// Hands the flight to the compositor: every strip follows `genie` for the
@@ -587,7 +611,13 @@ fn bind(
     let compositor = &gfx.compositor;
     let (window, slot) = (genie.window, genie.slot);
     let travel = (slot.bottom - window.top).max(0.0);
-    let at = |progress: f32| if reverse { 1.0 - progress } else { progress };
+    let at = |progress: f32| {
+        if reverse {
+            1.0 - Genie::restore_ease(progress)
+        } else {
+            progress
+        }
+    };
 
     let drive = compositor.CreatePropertySet()?;
     drive.InsertScalar(h!("bend"), Genie::bend(at(0.0)))?;
@@ -710,12 +740,14 @@ fn is_explorer_window(hwnd: HWND) -> bool {
 /// differences blend instead of snapping.
 fn fade_out(gfx: &Gfx, root: &ContainerVisual, duration: Duration) -> Result<()> {
     let compositor = &gfx.compositor;
+    let easing = compositor
+        .CreateCubicBezierEasingFunction(Vector2::new(0.42, 0.0), Vector2::new(0.58, 1.0))?;
     let animation = compositor.CreateScalarKeyFrameAnimation()?;
     animation.SetDuration(TimeSpan {
         Duration: (duration.as_secs_f64() * 1e7) as i64,
     })?;
     animation.InsertKeyFrame(0.0, 1.0)?;
-    animation.InsertKeyFrame(1.0, 0.0)?;
+    animation.InsertKeyFrameWithEasingFunction(1.0, 0.0, &easing)?;
     root.StartAnimation(h!("Opacity"), &animation)?;
     Ok(())
 }
@@ -1014,6 +1046,7 @@ impl Flight {
             restoring: false,
             restore_pending: false,
             captured: None,
+            settle_surface: None,
         })
     }
 
@@ -1055,7 +1088,7 @@ impl Flight {
             .apply(&root)
             .and_then(|()| clip_at_slot(gfx, &root, &genie, turn))
             .and_then(|()| cut(gfx, &root, &image, image.height))
-            .and_then(|pieces| bind(gfx, &genie, &pieces, size, false));
+            .and_then(|(pieces, _)| bind(gfx, &genie, &pieces, size, false));
         let Ok(drive) = drive else {
             // SAFETY: Our own window, destroyed once.
             unsafe {
@@ -1106,6 +1139,7 @@ impl Flight {
             restoring: false,
             restore_pending: false,
             captured: Some((image, visible)),
+            settle_surface: None,
         })
     }
 
@@ -1140,13 +1174,16 @@ impl Flight {
         };
         let height = (genie.window.bottom - genie.window.top) as u32;
         let size = (image.width as f32, image.height as f32);
-        let drive = turn
+        let setup = turn
             .apply(&root)
             .and_then(|()| clip_at_slot(gfx, &root, &genie, turn))
             .and_then(|()| cut(gfx, &root, &image, height))
-            .and_then(|pieces| bind(gfx, &genie, &pieces, size, true))
-            .and_then(|drive| launch(gfx, &root, &genie, &drive, true, seconds).map(|()| drive));
-        let Ok(drive) = drive else {
+            .and_then(|(pieces, surface)| {
+                let drive = bind(gfx, &genie, &pieces, size, true)?;
+                launch(gfx, &root, &genie, &drive, true, seconds)?;
+                Ok((drive, surface))
+            });
+        let Ok((drive, surface)) = setup else {
             // SAFETY: Our own window, destroyed once.
             unsafe {
                 let _ = DestroyWindow(overlay);
@@ -1175,6 +1212,7 @@ impl Flight {
             restoring: true,
             restore_pending: true,
             captured: None,
+            settle_surface: Some(surface),
         };
         show_overlay(flight.overlay, behind).ok()?;
         Some(flight)
@@ -1315,6 +1353,7 @@ impl Flight {
             restoring: false,
             restore_pending: false,
             captured: None,
+            settle_surface: None,
         })
     }
 
@@ -1381,19 +1420,16 @@ impl Flight {
                     }
                 }
                 let elapsed = now.saturating_duration_since(*start);
-                let target = Duration::from_secs_f32(self.seconds)
-                    + if self.restoring {
-                        RESTORE_GPU_LAG
-                    } else {
-                        Duration::ZERO
-                    };
-                if elapsed < target {
+                if elapsed < Duration::from_secs_f32(self.seconds) {
                     return true;
                 }
                 if !self.restoring {
                     return false;
                 }
                 let _ = self.root.SetClip(None);
+                if let Some(surface) = self.settle_surface.take() {
+                    let _ = flatten_for_settle(gfx, &self.root, &surface, self.genie.window);
+                }
                 self.phase = Phase::Settling {
                     started: now,
                     unminimized_at: None,
@@ -1593,7 +1629,7 @@ impl Flight {
     fn take_off(&mut self, gfx: &Gfx, captured: Captured) -> Result<CompositionPropertySet> {
         let Captured { image } = captured;
         let window = self.source;
-        let pieces = cut(gfx, &self.root, &image, image.height)?;
+        let (pieces, _) = cut(gfx, &self.root, &image, image.height)?;
         let size = (image.width as f32, image.height as f32);
         let drive = bind(gfx, &self.genie, &pieces, size, false)?;
         launch(gfx, &self.root, &self.genie, &drive, false, self.seconds)?;

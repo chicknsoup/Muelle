@@ -369,9 +369,9 @@ impl GenieSpeed {
     #[must_use]
     pub fn seconds(self) -> f32 {
         match self {
-            Self::Normal => 0.5,
-            Self::Fast => 0.35,
-            Self::Faster => 0.25,
+            Self::Normal => 1.0,
+            Self::Fast => 0.7,
+            Self::Faster => 0.5,
         }
     }
 }
