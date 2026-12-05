@@ -170,6 +170,7 @@ pub fn take_prepared(hwnd: isize, expected: RECT) -> Option<IconImage> {
 /// ready by the time the user releases the mouse button.
 pub fn prepare_snapshot(hwnd: isize, frame: RECT) {
     let rect = muelle_shell::tracker::rect_before_minimize(hwnd, None).map_or(frame, |(_, f)| f);
+    let is_fg = muelle_shell::tracker::foreground_window() == hwnd;
     let cell = Arc::new(OnceLock::new());
     if let Ok(mut guard) = PREPARED.lock() {
         *guard = Some(Prepared {
@@ -181,9 +182,14 @@ pub fn prepare_snapshot(hwnd: isize, frame: RECT) {
     let _ = std::thread::Builder::new()
         .name("soupdock-precap".into())
         .spawn(move || {
-            // Prefer `BitBlt` of the DWM-composed desktop so Windows 11 rounded
-            // corners, Mica/Acrylic, and exact pixel bounds match 1:1.
-            let shot = screen::capture(rect).or_else(|| screen::capture_window(hwnd, rect));
+            // Use `BitBlt` only for the foreground window (keeps Windows 11
+            // rounded corners 1:1). For a background/occluded window, use
+            // `PrintWindow` so windows in front of it are not captured with it.
+            let shot = if is_fg {
+                screen::capture(rect).or_else(|| screen::capture_window(hwnd, rect))
+            } else {
+                screen::capture_window(hwnd, rect).or_else(|| screen::capture(rect))
+            };
             let _ = cell.set(shot);
         });
 }

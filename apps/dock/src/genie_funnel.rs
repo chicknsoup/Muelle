@@ -14,7 +14,7 @@ use std::{
 };
 
 use muelle_core::genie::Genie;
-use muelle_shell::{icons::IconImage, launcher};
+use muelle_shell::icons::IconImage;
 use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM},
@@ -33,10 +33,11 @@ use windows::{
         },
         UI::WindowsAndMessaging::{
             CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, HTTRANSPARENT,
-            IsIconic, MSG, PM_REMOVE, PeekMessageW, RegisterClassW, SW_SHOWNOACTIVATE, ShowWindow,
-            TranslateMessage, ULW_ALPHA, UPDATELAYEREDWINDOWINFO, UpdateLayeredWindowIndirect,
-            WM_NCHITTEST, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-            WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+            IsIconic, MSG, PM_REMOVE, PeekMessageW, RegisterClassW, SW_RESTORE, SW_SHOWNOACTIVATE,
+            SetForegroundWindow, ShowWindow, SwitchToThisWindow, TranslateMessage, ULW_ALPHA,
+            UPDATELAYEREDWINDOWINFO, UpdateLayeredWindowIndirect, WM_NCHITTEST, WNDCLASSW,
+            WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+            WS_POPUP,
         },
     },
     core::w,
@@ -776,6 +777,20 @@ pub fn minimize(
     }
 }
 
+/// Synchronously restores and focuses `hwnd` on the animation thread so custom
+/// non-client frames finish `WM_NCCALCSIZE` before DWM composes them.
+fn restore_and_focus(hwnd: isize) {
+    let target = HWND(hwnd as *mut _);
+    // SAFETY: Runs on the dedicated animation thread (never blocks the dock UI).
+    unsafe {
+        let _ = ShowWindow(target, SW_RESTORE);
+        if IsIconic(target).as_bool() {
+            SwitchToThisWindow(target, true);
+        }
+        let _ = SetForegroundWindow(target);
+    }
+}
+
 /// Plays the reverse funnel animation out of `slot`, restores & focuses `hwnd`,
 /// then holds and smoothly fades out the landed overlay.
 pub fn restore(hwnd: isize, slot: RECT, seconds: f32) -> bool {
@@ -799,10 +814,10 @@ pub fn restore(hwnd: isize, slot: RECT, seconds: f32) -> bool {
                 funnel.frame(1.0, true);
                 funnel.show();
                 run_frames(ms, true, |p| funnel.frame(p, true));
-                launcher::activate(&[hwnd]);
+                restore_and_focus(hwnd);
                 funnel.hold_and_fade(RESTORE_HOLD, RESTORE_FADE);
             } else {
-                launcher::activate(&[hwnd]);
+                restore_and_focus(hwnd);
             }
             if let Ok(mut g) = busy_set().lock() {
                 g.remove(&hwnd);

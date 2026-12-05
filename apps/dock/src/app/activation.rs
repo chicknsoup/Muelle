@@ -262,7 +262,11 @@ impl App {
     /// Launches a genie flight directly from a pre-captured title-bar snapshot
     /// when one is ready and the dock slot is already known.
     fn try_start_prepared_flight(&mut self, hwnd: isize) -> bool {
-        if !self.config.genie || !animations_enabled() || !self.flights.is_empty() {
+        if !self.config.genie
+            || !animations_enabled()
+            || !self.flights.is_empty()
+            || crate::genie_funnel::busy()
+        {
             return false;
         }
         let Some((screen, visual, _)) = self.flight_target(hwnd) else {
@@ -397,7 +401,7 @@ impl App {
     /// both minimize and restore.
     pub(super) fn on_win_d(&mut self) -> Result<Option<Outside>> {
         const MAX_WIN_D_FLIGHTS: usize = 8;
-        if !self.flights.is_empty() {
+        if !self.flights.is_empty() || crate::genie_funnel::busy() {
             return Ok(None);
         }
         let fg = tracker::foreground_window();
@@ -595,6 +599,7 @@ impl App {
             || !animations_enabled()
             || self.fullscreen
             || !self.flights.is_empty()
+            || crate::genie_funnel::busy()
         {
             return;
         }
@@ -755,7 +760,7 @@ impl App {
         // A landed restore flight (`Settling`) is only fading its overlay out;
         // drop it so a rapid re-minimize still plays the genie.
         self.flights.retain(|flight| !flight.is_settling());
-        if !self.flights.is_empty() {
+        if !self.flights.is_empty() || crate::genie_funnel::busy() {
             return;
         }
         for &hwnd in windows {
@@ -781,9 +786,16 @@ impl App {
                 right: frame.right.min(screen.right),
                 bottom: frame.bottom.min(screen.bottom),
             };
-            let raw = crate::title_bar_hook::take_prepared(hwnd, visible)
-                .or_else(|| muelle_shell::screen::capture(visible))
-                .or_else(|| muelle_shell::screen::capture_window(hwnd, visible));
+            let is_fg = tracker::foreground_window() == hwnd;
+            let raw = crate::title_bar_hook::take_prepared(hwnd, visible).or_else(|| {
+                if is_fg {
+                    muelle_shell::screen::capture(visible)
+                        .or_else(|| muelle_shell::screen::capture_window(hwnd, visible))
+                } else {
+                    muelle_shell::screen::capture_window(hwnd, visible)
+                        .or_else(|| muelle_shell::screen::capture(visible))
+                }
+            });
             if let Some(image) = raw {
                 if self.use_funnel_renderer() {
                     if crate::genie_funnel::minimize(
@@ -794,6 +806,9 @@ impl App {
                         self.config.genie_speed.seconds(),
                         true,
                     ) {
+                        if !self.minimized.contains(&hwnd) {
+                            self.minimized.push(hwnd);
+                        }
                         return;
                     }
                 } else if let Some(flight) = Flight::start_captured_image(
@@ -833,7 +848,11 @@ impl App {
         // Respect "Animation effects" being turned off in Windows settings.
         // One genie at a time: minimizing everything at once (Win+D) would
         // otherwise take a screen snapshot per window.
-        if !self.config.genie || !animations_enabled() || !self.flights.is_empty() {
+        if !self.config.genie
+            || !animations_enabled()
+            || !self.flights.is_empty()
+            || crate::genie_funnel::busy()
+        {
             return;
         }
         for &hwnd in windows {

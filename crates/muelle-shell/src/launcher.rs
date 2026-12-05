@@ -26,8 +26,8 @@ use windows::{
                 IsWindow, IsWindowVisible, PostMessageW, SC_MINIMIZE, SMTO_ABORTIFHUNG, SW_MINIMIZE,
                 SW_RESTORE, SW_SHOWNORMAL, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE,
                 SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SendMessageTimeoutW,
-                SetForegroundWindow, SetWindowPos, ShowWindowAsync, SwitchToThisWindow, WM_CLOSE,
-                WM_NULL, WM_SYSCOMMAND, WS_EX_TOPMOST,
+                SetForegroundWindow, SetWindowPos, ShowWindow, ShowWindowAsync, SwitchToThisWindow,
+                WM_CLOSE, WM_NULL, WM_SYSCOMMAND, WS_EX_TOPMOST,
             },
         },
     },
@@ -526,9 +526,29 @@ fn activate_with(windows: &[isize], request_focus: impl FnOnce(HWND) -> bool) {
         else {
             return;
         };
-        if IsIconic(front).as_bool() && !ShowWindowAsync(front, SW_RESTORE).as_bool() {
-            // As in native Alt+Tab, this also restores elevated applications.
-            SwitchToThisWindow(front, true);
+        if IsIconic(front).as_bool() {
+            // Prefer synchronous `ShowWindow` when the app is responsive so
+            // custom-chrome windows finish `WM_NCCALCSIZE` before DWM composes
+            // them (avoiding a 1-frame bottom-border flash on restore).
+            let responsive = SendMessageTimeoutW(
+                front,
+                WM_NULL,
+                WPARAM(0),
+                LPARAM(0),
+                SMTO_ABORTIFHUNG,
+                50,
+                None,
+            )
+            .0 != 0;
+            if responsive {
+                let _ = ShowWindow(front, SW_RESTORE);
+            } else {
+                let _ = ShowWindowAsync(front, SW_RESTORE);
+            }
+            if IsIconic(front).as_bool() {
+                // As in native Alt+Tab, this also restores elevated applications.
+                SwitchToThisWindow(front, true);
+            }
         }
         // Restoration and focus are separate requests. A transient shell
         // flyout can reject activation, but must not leave the app minimized.
