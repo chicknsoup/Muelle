@@ -610,7 +610,6 @@ fn bind(
 ) -> Result<CompositionPropertySet> {
     let compositor = &gfx.compositor;
     let (window, slot) = (genie.window, genie.slot);
-    let travel = (slot.bottom - window.top).max(0.0);
     let at = |progress: f32| {
         if reverse {
             1.0 - Genie::restore_ease(progress)
@@ -618,45 +617,49 @@ fn bind(
             progress
         }
     };
+    let t0 = at(0.0);
+    let near0 = window.bottom + (slot.bottom - window.bottom) * Genie::near_t(t0);
+    let far0 = window.top + (slot.top - window.top) * Genie::far_t(t0);
 
     let drive = compositor.CreatePropertySet()?;
-    drive.InsertScalar(h!("bend"), Genie::bend(at(0.0)))?;
-    drive.InsertScalar(h!("shift"), Genie::slide(at(0.0)) * travel)?;
+    drive.InsertScalar(h!("near"), near0)?;
+    drive.InsertScalar(h!("far"), far0)?;
+    drive.InsertScalar(h!("bend"), Genie::bend(t0))?;
+    drive.InsertScalar(h!("floor"), Genie::floor(t0))?;
 
-    // How far along the funnel the middle of the strip is, eased by a cosine.
-    let curve = format!(
-        "((1 - Cos(3.14159265 * Clamp(((y0 + Min(y1, {bottom:.3} - d.shift)) * 0.5 + d.shift - ({top:.3})) / {span:.3}, 0, 1))) * 0.5 * d.bend)",
-        bottom = slot.bottom,
+    // Quintic S-curve funnel walls matching `Genie::sides` (elastic near/far stretch).
+    let c = format!(
+        "Clamp(((d.far + (d.near - d.far) * mid - ({top:.3})) / {span:.3} - 0.08) / 0.76, 0, 1)",
         top = window.top,
         span = (slot.top - window.top).max(1.0),
     );
+    let smooth_u = format!("(Pow({c}, 3) * ({c} * (6 * {c} - 15) + 10))");
+    let pinch = format!("(d.bend * Max({smooth_u}, d.floor))");
     let offset = format!(
-        "Vector3(({left:.3}) + ({shrink:.3}) * {curve}, y0 + d.shift, 0)",
+        "Vector3(({left:.3}) + ({shrink:.3}) * {pinch}, d.far + (d.near - d.far) * a, 0)",
         left = window.left,
         shrink = slot.left - window.left,
     );
     let scale = format!(
-        "Vector3((({width:.3}) + ({narrow:.3}) * {curve}) / {source:.3}, Max(Min(y1, {bottom:.3} - d.shift) - y0, 0) / rows, 1)",
+        "Vector3((({width:.3}) + ({narrow:.3}) * {pinch}) / {source:.3}, Max((d.near - d.far) * frac, 0) / rows, 1)",
         width = window.right - window.left,
         narrow = (slot.right - slot.left) - (window.right - window.left),
         source = image.0,
-        bottom = slot.bottom,
     );
     let offset = compositor.CreateExpressionAnimationWithExpression(&HSTRING::from(offset))?;
     let scale = compositor.CreateExpressionAnimationWithExpression(&HSTRING::from(scale))?;
     offset.SetReferenceParameter(h!("d"), &drive)?;
     scale.SetReferenceParameter(h!("d"), &drive)?;
 
-    // Screen rows per source row.
-    let stretch = (window.bottom - window.top) / image.1;
     for piece in pieces {
-        let y0 = window.top + piece.top * stretch;
-        let y1 = y0 + piece.rows * stretch;
+        let a = piece.top / image.1;
+        let frac = piece.rows / image.1;
+        let mid = a + 0.5 * frac;
         // Each start takes a copy of the animation with these values.
-        offset.SetScalarParameter(h!("y0"), y0)?;
-        offset.SetScalarParameter(h!("y1"), y1)?;
-        scale.SetScalarParameter(h!("y0"), y0)?;
-        scale.SetScalarParameter(h!("y1"), y1)?;
+        offset.SetScalarParameter(h!("a"), a)?;
+        offset.SetScalarParameter(h!("mid"), mid)?;
+        scale.SetScalarParameter(h!("mid"), mid)?;
+        scale.SetScalarParameter(h!("frac"), frac)?;
         scale.SetScalarParameter(h!("rows"), piece.rows)?;
         piece.visual.StartAnimation(h!("Offset"), &offset)?;
         piece.visual.StartAnimation(h!("Scale"), &scale)?;
@@ -664,8 +667,8 @@ fn bind(
     Ok(drive)
 }
 
-/// Starts the flight bound by [`bind`]: the compositor animates `bend`,
-/// `shift` and `root`'s opacity for `seconds` at the display's refresh rate.
+/// Starts the flight bound by [`bind`]: the compositor animates `near`, `far`,
+/// `bend`, `floor` and `root`'s opacity for `seconds` at the display's refresh rate.
 fn launch(
     gfx: &Gfx,
     root: &ContainerVisual,
@@ -675,7 +678,7 @@ fn launch(
     seconds: f32,
 ) -> Result<()> {
     let compositor = &gfx.compositor;
-    let travel = (genie.slot.bottom - genie.window.top).max(0.0);
+    let (window, slot) = (genie.window, genie.slot);
     let at = |progress: f32| {
         if reverse {
             1.0 - Genie::restore_ease(progress)
@@ -687,22 +690,37 @@ fn launch(
     let duration = TimeSpan {
         Duration: (seconds * 1e7) as i64,
     };
-    let animate = |name: &HSTRING, curve: fn(f32) -> f32, amount: f32| -> Result<()> {
+    let animate = |name: &HSTRING, curve: fn(f32) -> f32, from: f32, to: f32| -> Result<()> {
         let animation = compositor.CreateScalarKeyFrameAnimation()?;
         animation.SetDuration(duration)?;
         for step in 0..=KEYFRAMES {
             let progress = step as f32 / KEYFRAMES as f32;
-            animation.InsertKeyFrameWithEasingFunction(
-                progress,
-                curve(at(progress)) * amount,
-                &linear,
-            )?;
+            let value = from + (to - from) * curve(at(progress));
+            animation.InsertKeyFrameWithEasingFunction(progress, value, &linear)?;
         }
         drive.StartAnimation(name, &animation)?;
         Ok(())
     };
-    animate(h!("bend"), Genie::bend, 1.0)?;
-    animate(h!("shift"), Genie::slide, travel)?;
+    let win_h = window.bottom - window.top;
+    let near_anim = compositor.CreateScalarKeyFrameAnimation()?;
+    near_anim.SetDuration(duration)?;
+    let far_anim = compositor.CreateScalarKeyFrameAnimation()?;
+    far_anim.SetDuration(duration)?;
+    for step in 0..=KEYFRAMES {
+        let progress = step as f32 / KEYFRAMES as f32;
+        let t = at(progress);
+        let far = window.top + (slot.top - window.top) * Genie::far_t(t);
+        let mut near = window.bottom + (slot.bottom - window.bottom) * Genie::near_t(t);
+        if reverse {
+            near = near.min(far + win_h);
+        }
+        far_anim.InsertKeyFrameWithEasingFunction(progress, far, &linear)?;
+        near_anim.InsertKeyFrameWithEasingFunction(progress, near, &linear)?;
+    }
+    drive.StartAnimation(h!("far"), &far_anim)?;
+    drive.StartAnimation(h!("near"), &near_anim)?;
+    animate(h!("bend"), Genie::bend, 0.0, 1.0)?;
+    animate(h!("floor"), Genie::floor, 0.0, 1.0)?;
 
     let opacity = compositor.CreateScalarKeyFrameAnimation()?;
     opacity.SetDuration(duration)?;

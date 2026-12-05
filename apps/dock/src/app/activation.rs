@@ -24,6 +24,10 @@ use windows::Win32::{
 
 use crate::flight::{Flight, Placement as FlightPlacement};
 
+/// Switches single-window minimize/restore genie between the layered-window
+/// per-pixel funnel renderer (`true`) and DirectComposition strips (`false`).
+const USE_FUNNEL_RENDERER: bool = false;
+
 use super::{
     App, HIDE_TIMER, LAST_FRONT, Outside, Role, SWITCHER_APPEAR, SWITCHER_ECHO, SWITCHER_POLL_MS,
     SWITCHER_TIMER, SwitcherFollow,
@@ -166,6 +170,10 @@ mod win_d_visibility_tests {
 }
 
 impl App {
+    fn use_funnel_renderer(&self) -> bool {
+        USE_FUNNEL_RENDERER && !self.position().is_vertical()
+    }
+
     /// Target display screen, dock visual HWND (for Z-order tucking), and optional
     /// secondary dock index for a window's Genie / switch flight.
     fn flight_target(&self, hwnd: isize) -> Option<(RECT, HWND, Option<usize>)> {
@@ -237,10 +245,9 @@ impl App {
         {
             return Ok(());
         }
-        // If the title-bar hook already pre-captured this window (e.g. custom
-        // Electron/WinUI title bar), launch the genie immediately without
-        // waiting on a DWM stand-in + GDI screen copy.
-        if !self.try_start_prepared_flight(hwnd) {
+        // If the funnel or title-bar pre-capture is already handling this window,
+        // skip the DWM stand-in path.
+        if !crate::genie_funnel::is_busy(hwnd) && !self.try_start_prepared_flight(hwnd) {
             // The window has already vanished (its system transition is off):
             // the stand-in goes up before anything else, or the desktop shows.
             self.show_stand_ins(&[hwnd]);
@@ -279,6 +286,16 @@ impl App {
             return false;
         };
         let behind = (!self.config.show_minimized).then_some(visual);
+        if self.use_funnel_renderer() {
+            return crate::genie_funnel::minimize(
+                hwnd,
+                image,
+                visible,
+                slot,
+                self.config.genie_speed.seconds(),
+                false,
+            );
+        }
         if let Some(flight) = Flight::start_captured_image(
             &self.gfx,
             hwnd,
@@ -625,6 +642,21 @@ impl App {
         let Some(&hwnd) = windows.first() else {
             return false;
         };
+        if self.use_funnel_renderer() {
+            if crate::genie_funnel::is_busy(hwnd) {
+                return true;
+            }
+            let all_iconic = windows.iter().all(|window| unsafe {
+                windows::Win32::UI::WindowsAndMessaging::IsIconic(HWND(*window as *mut _)).as_bool()
+            });
+            if all_iconic
+                && let Some(aspect) = crate::genie_funnel::snapshot_aspect(hwnd)
+                && let Some(slot) = self.minimized_slot(hwnd, aspect)
+                && crate::genie_funnel::restore(hwnd, slot, self.config.genie_speed.seconds())
+            {
+                return true;
+            }
+        }
         // If `hwnd` is already mid-flight:
         // - Already restoring: let the restore genie finish instead of falling
         //   through to an instant `SW_RESTORE`.
@@ -752,8 +784,19 @@ impl App {
             let raw = crate::title_bar_hook::take_prepared(hwnd, visible)
                 .or_else(|| muelle_shell::screen::capture(visible))
                 .or_else(|| muelle_shell::screen::capture_window(hwnd, visible));
-            if let Some(image) = raw
-                && let Some(flight) = Flight::start_captured_image(
+            if let Some(image) = raw {
+                if self.use_funnel_renderer() {
+                    if crate::genie_funnel::minimize(
+                        hwnd,
+                        image,
+                        visible,
+                        slot,
+                        self.config.genie_speed.seconds(),
+                        true,
+                    ) {
+                        return;
+                    }
+                } else if let Some(flight) = Flight::start_captured_image(
                     &self.gfx,
                     hwnd,
                     image,
@@ -766,12 +809,12 @@ impl App {
                     },
                     self.config.genie_speed.seconds(),
                     true,
-                )
-            {
-                self.flights.push(flight);
-                self.last_frame = Instant::now();
-                let _ = self.render();
-                return;
+                ) {
+                    self.flights.push(flight);
+                    self.last_frame = Instant::now();
+                    let _ = self.render();
+                    return;
+                }
             }
         }
         // Fallback when the slot is not yet on the dock (e.g. show_minimized).
@@ -1137,6 +1180,7 @@ impl App {
         self.sync_thumbnails();
         let minimized = &self.minimized;
         self.snapshots.retain(|(hwnd, _)| minimized.contains(hwnd));
+        crate::genie_funnel::retain_minimized(minimized);
 
         let monitors_changed = self.config.dock_displays == muelle_config::DockDisplays::PerMonitor
             && (monitors_before.len() != self.windows.len()

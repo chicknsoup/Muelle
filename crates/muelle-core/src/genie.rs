@@ -1,15 +1,12 @@
 //! Genie effect: a window is sucked into its dock slot.
 //!
-//! The window is cut into horizontal strips. Two things happen, overlapping:
-//! 1. its side edges bend into two S-curves that run from the window's top
-//!    corners to the slot (`bend`);
-//! 2. the whole image slides down between those curves and disappears into
-//!    the slot (`slide`).
+//! The window is cut into horizontal strips. Two overlapping phases run:
+//! 1. its side edges pinch into a quintic S-curve funnel (`bend` + `floor`);
+//! 2. its near edge (closest to the dock) leads while its far edge follows
+//!    (`near_t` / `far_t`), stretching the window elastically into the slot.
 //!
-//! A strip's width depends only on where it currently is on screen, so the
-//! image narrows as it travels, like liquid through a funnel.
-
-use std::f32::consts::PI;
+//! A strip's width depends on its vertical position in the funnel, so the
+//! image narrows as it pours through the waist into the icon.
 
 /// Screen rectangle by its edges.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -36,10 +33,13 @@ pub struct Genie {
     pub slot: Edges,
 }
 
-/// The edges finish bending at this fraction of the animation.
+/// The edges finish pinching at this fraction of the animation.
 const BEND_END: f32 = 0.58;
-/// The image starts sliding at this fraction.
-const SLIDE_START: f32 = 0.15;
+/// The near edge (closest to the dock) leads over this fraction.
+const NEAR_START: f32 = 0.06;
+const NEAR_END: f32 = 0.88;
+/// The far edge (farthest from the dock) follows over this fraction.
+const FAR_START: f32 = 0.22;
 /// Neck pinch curve (ease-out, pairs with `RESTORE_EASE` on restore).
 const PINCH: (f32, f32, f32, f32) = (0.22, 1.0, 0.36, 1.0);
 /// Suction curve (slow start, smooth tail into the slot).
@@ -75,17 +75,30 @@ fn bezier((x1, y1, x2, y2): (f32, f32, f32, f32), x: f32) -> f32 {
 }
 
 impl Genie {
-    /// How far the side edges have bent toward the slot at time `t` (0..=1).
+    /// How far the side edges have pinched toward the slot at time `t` (0..=1).
     #[must_use]
     pub fn bend(t: f32) -> f32 {
         bezier(PINCH, (t / BEND_END).clamp(0.0, 1.0))
     }
 
-    /// How far the image has slid into the slot at time `t` (0..=1).
+    /// How far the near edge (closest to the dock) has traveled toward `slot.bottom`.
     #[must_use]
-    pub fn slide(t: f32) -> f32 {
-        let x = ((t - SLIDE_START) / (1.0 - SLIDE_START)).clamp(0.0, 1.0);
+    pub fn near_t(t: f32) -> f32 {
+        let x = ((t - NEAR_START) / (NEAR_END - NEAR_START)).clamp(0.0, 1.0);
         bezier(POUR, x)
+    }
+
+    /// How far the far edge (farthest from the dock) has traveled toward `slot.top`.
+    #[must_use]
+    pub fn far_t(t: f32) -> f32 {
+        let x = ((t - FAR_START) / (1.0 - FAR_START)).clamp(0.0, 1.0);
+        bezier(POUR, x)
+    }
+
+    /// Minimum pinch floor so every row reaches slot width by `t = 1`.
+    #[must_use]
+    pub fn floor(t: f32) -> f32 {
+        smootherstep(t)
     }
 
     /// Eased progress for restoring out of the dock (fast launch, soft landing).
@@ -102,17 +115,13 @@ impl Genie {
     }
 
     /// Left and right edges of the image at screen height `y`.
-    fn sides(&self, y: f32, bend: f32) -> (f32, f32) {
-        let span = self.slot.top - self.window.top;
-        let along = if span > 0.0 {
-            ((y - self.window.top) / span).clamp(0.0, 1.0)
-        } else {
-            1.0
-        };
-        let curve = (1.0 - (PI * along).cos()) / 2.0 * bend;
+    fn sides(&self, y: f32, bend: f32, floor: f32) -> (f32, f32) {
+        let span = (self.slot.top - self.window.top).max(1.0);
+        let u = smootherstep(((y - self.window.top) / span - 0.08) / 0.76);
+        let pinch = bend * u.max(floor);
         (
-            self.window.left + (self.slot.left - self.window.left) * curve,
-            self.window.right + (self.slot.right - self.window.right) * curve,
+            self.window.left + (self.slot.left - self.window.left) * pinch,
+            self.window.right + (self.slot.right - self.window.right) * pinch,
         )
     }
 
@@ -120,19 +129,20 @@ impl Genie {
     /// 1 = fully inside the slot). Reuses the buffer: no allocation per frame.
     pub fn frame(&self, t: f32, strips: &mut [Strip]) {
         let count = strips.len().max(1) as f32;
-        let height = self.window.bottom - self.window.top;
+        let near = self.window.bottom + (self.slot.bottom - self.window.bottom) * Self::near_t(t);
+        let far = self.window.top + (self.slot.top - self.window.top) * Self::far_t(t);
         let bend = Self::bend(t);
-        let shift = Self::slide(t) * (self.slot.bottom - self.window.top).max(0.0);
+        let floor = Self::floor(t);
 
         for (index, strip) in strips.iter_mut().enumerate() {
             let source_top = index as f32 / count;
             let source_bottom = (index + 1) as f32 / count;
-            let top = self.window.top + source_top * height + shift;
-            let bottom = (self.window.top + source_bottom * height + shift).min(self.slot.bottom);
+            let top = far + (near - far) * source_top;
+            let bottom = far + (near - far) * source_bottom;
             strip.source_top = source_top;
             strip.source_bottom = source_bottom;
-            strip.target = (top < self.slot.bottom).then(|| {
-                let (left, right) = self.sides((top + bottom) / 2.0, bend);
+            strip.target = (near - far > 0.5 && top < self.slot.bottom).then(|| {
+                let (left, right) = self.sides(0.5 * (top + bottom), bend, floor);
                 Edges {
                     left,
                     top,
@@ -191,7 +201,13 @@ mod tests {
 
     #[test]
     fn frame_should_leave_nothing_outside_the_slot_at_the_end() {
-        assert!(targets(1.0).is_empty());
+        let all = targets(1.0);
+        assert!(all.iter().all(|e| {
+            (e.left - 1200.0).abs() < 1e-3
+                && (e.right - 1260.0).abs() < 1e-3
+                && e.top >= 1000.0 - 1e-3
+                && e.bottom <= 1060.0 + 1e-3
+        }));
     }
 
     #[test]
@@ -233,7 +249,7 @@ mod tests {
 
     #[test]
     fn top_edge_should_not_move_before_the_slide_starts() {
-        assert_eq!(targets(SLIDE_START)[0].top, 100.0);
+        assert_eq!(targets(FAR_START)[0].top, 100.0);
     }
 
     #[test]

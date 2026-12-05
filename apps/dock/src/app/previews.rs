@@ -62,6 +62,7 @@ impl App {
             || self.fullscreen
             || self.switching
             || !self.flights.is_empty()
+            || crate::genie_funnel::busy()
             || self.group_view.is_some()
         {
             return None;

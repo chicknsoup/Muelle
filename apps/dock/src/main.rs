@@ -23,6 +23,7 @@ mod drop;
 mod edge_watch;
 mod flight;
 mod folder_menu;
+mod genie_funnel;
 mod gfx;
 mod group_view;
 mod guard;
